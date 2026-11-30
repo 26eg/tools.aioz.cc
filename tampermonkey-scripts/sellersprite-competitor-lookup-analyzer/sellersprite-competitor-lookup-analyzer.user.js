@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         卖家精灵查竞品多维分析采集器
 // @namespace    https://www.sellersprite.com/v3/competitor-lookup
-// @version      1.4.0
+// @version      1.4.1
 // @description  在卖家精灵查竞品页提供Apple浅色风格可拖动/可最小化浮窗：页面打开即主动监听返回；支持站点/月份/纯数字节点ID/分页器/排序自动执行并翻页抓取；开始前提示拖出为独立窗口；宽屏弹窗呈现多维销量贡献，支持导出交互式单HTML报告及全量完整字段格式化数据。
 // @homepageURL  https://tools.aioz.cc/tampermonkey-scripts/
 // @updateURL    https://tools.aioz.cc/tampermonkey-scripts/sellersprite-competitor-lookup-analyzer/sellersprite-competitor-lookup-analyzer.user.js
@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.4.0';
+  const VERSION = '1.4.1';
   const PREF_KEY = 'ss_comp_lookup_analyzer_v1_prefs';
   const POS_KEY = 'ss_comp_lookup_analyzer_v1_pos';
   const API_PATH_MATCH = /\/(?:v3\/)?api\/competing-lookup(?:\b|\/|\?|$)/i;
@@ -1821,6 +1821,7 @@
     status: 'idle', // idle | running | paused | stopping
     pause: false,
     stop: false,
+    noticeHiddenByUser: false,
     statusNote: '就绪',
     itemsByAsin: new Map(),
     fetchedPages: [],
@@ -2092,11 +2093,11 @@
     }
     if (!yearMonth) yearMonth = '未知年月';
 
-    const rawNodeId = uf.leafNodeId || session.querySig?.nodeId || session.lockedConfig?.nodeId || prefs.nodeId || '';
+    const rawNodeId = uf.leafNodeId || session.querySig?.nodeId || session.lockedConfig?.nodeId || '';
     const nodeId = /^\d+$/.test(str(rawNodeId).trim()) ? str(rawNodeId).trim() : '';
 
     let nodeName = '';
-    if (session.nodeName && (!nodeId || !session.nodeNameForId || session.nodeNameForId === nodeId)) {
+    if (session.nodeName && (nodeId ? session.nodeNameForId === nodeId : !session.nodeNameForId)) {
       nodeName = session.nodeName;
     }
     if (!nodeName && doc) {
@@ -2118,8 +2119,18 @@
       session.nodeName = '';
       session.nodeNameForId = '';
     }
-    const fromJson = json ? extractNodeNameFromApiJson(json, id) : '';
     const fromDom = typeof document !== 'undefined' ? readNodeNameFromDom(document, id) : '';
+    if (!id) {
+      if (fromDom) {
+        session.nodeName = fromDom;
+        session.nodeNameForId = '';
+      } else {
+        session.nodeName = '';
+        session.nodeNameForId = '';
+      }
+      return;
+    }
+    const fromJson = json ? extractNodeNameFromApiJson(json, id) : '';
     const detected = fromJson || fromDom;
     if (detected) {
       session.nodeName = detected;
@@ -2659,6 +2670,56 @@
     return null;
   }
 
+  function findSearchButton() {
+    const candidates = Array.from(document.querySelectorAll('button, .el-button, [role="button"], a'))
+      .filter(el => isVisible(el) && !el.disabled && !el.classList.contains('is-disabled'));
+    const isPrimaryBtn = el => el.tagName === 'BUTTON' || el.classList.contains('el-button');
+    const exactPrimary = candidates.find(el => isPrimaryBtn(el) && cleanText(el.textContent) === '立即查询');
+    if (exactPrimary) return exactPrimary;
+    const exactAny = candidates.find(el => cleanText(el.textContent) === '立即查询');
+    if (exactAny) return exactAny;
+    const partialPrimary = candidates.find(el => {
+      if (!isPrimaryBtn(el)) return false;
+      const txt = cleanText(el.textContent);
+      return txt.includes('立即查询') && txt.length <= 12;
+    });
+    return partialPrimary || null;
+  }
+
+  async function clickSearchButtonAndWait(required = false) {
+    const startWait = Date.now();
+    let searchBtn = null;
+    while (Date.now() - startWait < 2000) {
+      const modalMasks = Array.from(document.querySelectorAll('.v-modal')).filter(isVisible);
+      const btn = findSearchButton();
+      if (btn && modalMasks.length === 0) {
+        searchBtn = btn;
+        break;
+      }
+      await sleep(100);
+    }
+    if (!searchBtn) {
+      if (required) {
+        throw new Error('未找到「立即查询」按钮，无法提交查询');
+      }
+      log('W', '未找到可用的「立即查询」按钮');
+      return null;
+    }
+
+    log('I', '点击「立即查询」获取第 1 页...');
+    const prevAsin = scrapeDomTable(document)[0]?.asin || '';
+    const beforeSeq = apiSeq;
+    searchBtn.click();
+    const ev = await waitForApiAfter(beforeSeq, 12000);
+    checkApiEventError(ev);
+    if (ev && (ev.total === 0 || (Array.isArray(ev.items) && ev.items.length === 0))) {
+      await sleep(300);
+    } else {
+      await waitForDomSettled(prevAsin, 12000);
+    }
+    return ev;
+  }
+
   async function ensureListView() {
     if (document.querySelector('.el-table__body-wrapper tbody tr')) return;
     const listBtn = findButtonByExactText('列表');
@@ -2691,7 +2752,7 @@
     }
 
     const sortConfirmBtn = findButtonByExactText('确定', sortFieldInput || sortDirInput);
-    const searchBtn = findButtonByExactText('立即查询');
+    const searchBtn = findSearchButton();
     const pager = document.querySelector('.el-pagination');
     const nextBtn = pager?.querySelector('button.btn-next') || null;
     const activePageEl = pager?.querySelector('ul.el-pager li.active') || null;
@@ -2854,12 +2915,34 @@
     }
   }
 
-  function setNativeInputValue(inputEl, val) {
+  function setNativeInputValue(inputEl, val, dispatchChange = false) {
     const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
     if (desc?.set) desc.set.call(inputEl, val);
     else inputEl.value = val;
     inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-    inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+    if (dispatchChange) {
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+
+  async function waitBrieflyForOptionalReload(beforeSeq, prevAsin, probeMs = 450) {
+    const startProbe = Date.now();
+    let seenActivity = false;
+    while (Date.now() - startProbe < probeMs) {
+      await waitGate();
+      checkPageBlocked();
+      const masks = Array.from(document.querySelectorAll('.el-loading-mask')).filter(isVisible);
+      if (apiSeq > beforeSeq || masks.length > 0) {
+        seenActivity = true;
+        break;
+      }
+      await sleep(90);
+    }
+    if (!seenActivity) return null;
+    const ev = await waitForApiAfter(beforeSeq, 6000);
+    checkApiEventError(ev);
+    await waitForDomSettled(prevAsin, 6000);
+    return ev;
   }
 
   async function applyMarketplace(targetLabel) {
@@ -2875,9 +2958,7 @@
     const prevAsin = scrapeDomTable(document)[0]?.asin || '';
     const beforeSeq = apiSeq;
     await selectElDropdownOption(marketInput, targetLabel);
-    const ev = await waitForApiAfter(beforeSeq, 8000);
-    checkApiEventError(ev);
-    await waitForDomSettled(prevAsin, 8000);
+    await waitBrieflyForOptionalReload(beforeSeq, prevAsin, 450);
     return true;
   }
 
@@ -2894,16 +2975,15 @@
     const prevAsin = scrapeDomTable(document)[0]?.asin || '';
     const beforeSeq = apiSeq;
     await selectElDropdownOption(monthInput, targetLabel);
-    const ev = await waitForApiAfter(beforeSeq, 8000);
-    checkApiEventError(ev);
-    await waitForDomSettled(prevAsin, 8000);
+    await waitBrieflyForOptionalReload(beforeSeq, prevAsin, 450);
     return true;
   }
 
   async function applyCategoryByNodeId(nodeId, forceReapply = false) {
     if (!nodeId) return false;
     const curLeaf = readCurrentUrlFilters(location.href).leafNodeId;
-    if (curLeaf === nodeId && !forceReapply) {
+    const confirmedActiveInSession = Boolean(session.querySig && session.querySig.nodeId === nodeId);
+    if (curLeaf === nodeId && confirmedActiveInSession && !forceReapply) {
       log('I', `当前已选中节点 ID ${nodeId}，跳过重选类目`);
       return false;
     }
@@ -2947,23 +3027,44 @@
       }
     }
 
-    setNativeInputValue(searchInp, nodeId);
+    if (typeof searchInp.focus === 'function') searchInp.focus();
+    setNativeInputValue(searchInp, nodeId, false);
     await sleep(120);
 
-    // Trigger Enter AND click search icon
-    searchInp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-    searchInp.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-    const searchIcon = dialog.querySelector('i.el-input__icon.el-icon-search');
-    if (searchIcon) searchIcon.click();
+    const getVisibleTreeNodes = () => Array.from(dialog.querySelectorAll('.el-tree[role="tree"] .el-tree-node[role="treeitem"]')).filter(isVisible);
+    const getTreeSignature = (nodes) => nodes.map(n => cleanText(n.textContent)).join('||');
+    const prevTreeSig = getTreeSignature(getVisibleTreeNodes());
+
+    // Trigger Enter once; only fall back to clicking search icon if Enter produces no loading/result change
+    searchInp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+    searchInp.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
 
     const startSearch = Date.now();
     let firstTreeItem = null;
+    let seenLoading = false;
+    let fallbackClicked = false;
     while (Date.now() - startSearch < 8000) {
       const dialogMasks = Array.from(dialog.querySelectorAll('.el-loading-mask')).filter(isVisible);
-      const nodes = Array.from(dialog.querySelectorAll('.el-tree[role="tree"] .el-tree-node[role="treeitem"]')).filter(isVisible);
-      if (dialogMasks.length === 0 && nodes.length > 0) {
-        firstTreeItem = nodes[0];
-        break;
+      if (dialogMasks.length > 0) seenLoading = true;
+      const nodes = getVisibleTreeNodes();
+      const curTreeSig = getTreeSignature(nodes);
+      const elapsed = Date.now() - startSearch;
+
+      if (!fallbackClicked && !seenLoading && elapsed >= 1200 && (nodes.length === 0 || curTreeSig === prevTreeSig)) {
+        const searchIcon = dialog.querySelector('i.el-input__icon.el-icon-search');
+        if (searchIcon) {
+          fallbackClicked = true;
+          searchIcon.click();
+        }
+      }
+
+      if (dialogMasks.length === 0 && nodes.length > 0 && (seenLoading || curTreeSig !== prevTreeSig || elapsed >= 600)) {
+        await sleep(180);
+        const settledNodes = getVisibleTreeNodes();
+        if (settledNodes.length > 0) {
+          firstTreeItem = settledNodes[0];
+          break;
+        }
       }
       await sleep(150);
     }
@@ -2979,9 +3080,22 @@
     if (!cbWrap || !cbInner) {
       throw new Error(`找到节点「${nodeId}」但无法选中复选框`);
     }
-    if (!cbWrap.classList.contains('is-checked')) {
+    const isCheckboxApplied = () =>
+      cbWrap.classList.contains('is-checked') || dialog.querySelectorAll('ul.choose-node-list li').length > 0;
+    if (!isCheckboxApplied()) {
       cbInner.click();
-      await sleep(180);
+      const startCheck = Date.now();
+      while (Date.now() - startCheck < 1200) {
+        if (isCheckboxApplied()) break;
+        await sleep(100);
+      }
+      if (!isCheckboxApplied()) {
+        cbWrap.click();
+        await sleep(300);
+      }
+      if (!isCheckboxApplied()) {
+        throw new Error(`找到节点「${nodeId}」但勾选未生效，请重试`);
+      }
     }
 
     const chosenNodeEls = dialog.querySelectorAll('ul.choose-node-list li');
@@ -3001,6 +3115,12 @@
       if (!isVisible(dialog)) break;
       await sleep(100);
     }
+    const startMaskWait = Date.now();
+    while (Date.now() - startMaskWait < 1500) {
+      const modalMasks = Array.from(document.querySelectorAll('.v-modal')).filter(isVisible);
+      if (modalMasks.length === 0) break;
+      await sleep(100);
+    }
     await sleep(220);
     if (selectedNodeName) {
       session.nodeName = selectedNodeName;
@@ -3010,6 +3130,30 @@
     }
     log('I', `已完成节点 ID ${nodeId}${session.nodeName ? `（${session.nodeName}）` : ''} 类目确认`);
     return true;
+  }
+
+  function verifyActiveNodeFilter(expectedNodeId, apiEvent = null) {
+    const target = str(expectedNodeId).trim();
+    if (!target) return { ok: true, reason: '' };
+    const urlLeaf = typeof location !== 'undefined' ? readCurrentUrlFilters(location.href).leafNodeId : '';
+    const apiSig = apiEvent
+      ? extractQuerySignature({
+        pageUrl: typeof location !== 'undefined' ? location.href : '',
+        apiUrl: apiEvent.url || '',
+        requestBody: apiEvent.requestBody ?? null
+      })
+      : null;
+
+    if (apiSig) {
+      if (apiSig.nodeId !== target) {
+        return { ok: false, reason: `实际请求节点为「${apiSig.nodeId || '全部类目'}」` };
+      }
+      return { ok: true, reason: '' };
+    }
+    if (urlLeaf !== target) {
+      return { ok: false, reason: `页面 URL 节点为「${urlLeaf || '全部类目'}」` };
+    }
+    return { ok: true, reason: '' };
   }
 
   async function startCapture(bypassWindowCheck = false) {
@@ -3031,6 +3175,7 @@
 
     session.stop = false;
     session.pause = false;
+    session.noticeHiddenByUser = false;
     session.status = 'running';
     session.statusNote = '准备设置筛选器...';
     session.itemsByAsin.clear();
@@ -3068,12 +3213,54 @@
         const changedNode = await applyCategoryByNodeId(locked.nodeId, changedMarket || changedMonth);
         filterChanged = changedMarket || changedMonth || changedNode;
 
+        const triggeredPage1Seq = apiSeq;
+
+        // 2. 先点击「立即查询」提交当前筛选条件，避免无结果/初始页状态下提前报错
+        const hasTableRows = Boolean(document.querySelector('.el-table__body-wrapper tbody tr'));
+        if (filterChanged || !hasTableRows) {
+          const ev = await clickSearchButtonAndWait(true);
+          if (ev) lastEvent = ev;
+          triggeredReload = true;
+          if (ev && (ev.total === 0 || (Array.isArray(ev.items) && ev.items.length === 0))) {
+            session.sourceUrl = location.href;
+            session.totalItems = 0;
+            session.totalPages = 0;
+            session.statusNote = '完成：当前筛选条件下无匹配产品（0 条）';
+            log('I', '当前筛选条件下无匹配产品（0 条）');
+            return;
+          }
+        }
+
+        // 2.5 强校验指定节点 ID 是否确实生效；若失效则自动重试一次，仍失败则中止以防误抓全站
+        if (locked.nodeId) {
+          let nodeVerify = verifyActiveNodeFilter(locked.nodeId, lastEvent);
+          if (!nodeVerify.ok) {
+            log('W', `节点 ID「${locked.nodeId}」校验未通过（${nodeVerify.reason}），自动重试选择并查询一次...`);
+            await applyCategoryByNodeId(locked.nodeId, true);
+            const retryEv = await clickSearchButtonAndWait(true);
+            if (retryEv) lastEvent = retryEv;
+            triggeredReload = true;
+            if (retryEv && (retryEv.total === 0 || (Array.isArray(retryEv.items) && retryEv.items.length === 0))) {
+              session.sourceUrl = location.href;
+              session.totalItems = 0;
+              session.totalPages = 0;
+              session.statusNote = '完成：当前筛选条件下无匹配产品（0 条）';
+              log('I', '当前筛选条件下无匹配产品（0 条）');
+              return;
+            }
+            nodeVerify = verifyActiveNodeFilter(locked.nodeId, lastEvent);
+            if (!nodeVerify.ok) {
+              throw new Error(`节点 ID「${locked.nodeId}」未生效（${nodeVerify.reason}），已中止抓取以免误抓全站数据`);
+            }
+          }
+        }
+
+        // 3. 确保处于列表视图并定位分页/排序控件
         await ensureListView();
 
         const controls = findPageControls();
-        const triggeredPage1Seq = apiSeq;
 
-        // 2. Apply pageSize
+        // 4. Apply pageSize
         if (controls.pageSizeInput) {
           const sizeLabel = `${locked.pageSize}条/页`;
           if (cleanText(controls.pageSizeInput.value) !== sizeLabel) {
@@ -3089,7 +3276,7 @@
           }
         }
 
-        // 3. Apply sort field + direction + confirm
+        // 5. Apply sort field + direction + confirm
         if (locked.sortField !== '__keep__') {
           const curControls = findPageControls();
           const dirLabel = locked.sortDesc ? '降序' : '升序';
@@ -3115,19 +3302,11 @@
           }
         }
 
-        // 4. Click 立即查询 if top filters changed or we haven't fetched page 1 via filter changes or activePage !== 1
+        // 6. 兜底触发「立即查询」：若尚未触发第 1 页重新加载或当前不在第 1 页
         const afterControls = findPageControls();
-        if (filterChanged || !triggeredReload || afterControls.activePage !== 1 || apiSeq === triggeredPage1Seq) {
-          if (afterControls.searchBtn) {
-            log('I', '点击「立即查询」获取第 1 页...');
-            const prevAsin = scrapeDomTable(document)[0]?.asin || '';
-            const beforeSeq = apiSeq;
-            afterControls.searchBtn.click();
-            const ev = await waitForApiAfter(beforeSeq, 8000);
-            checkApiEventError(ev);
-            if (ev) lastEvent = ev;
-            await waitForDomSettled(prevAsin, 10000);
-          }
+        if (!triggeredReload || afterControls.activePage !== 1 || apiSeq === triggeredPage1Seq) {
+          const ev = await clickSearchButtonAndWait(false);
+          if (ev) lastEvent = ev;
         }
 
         session.sourceUrl = location.href;
@@ -3145,6 +3324,14 @@
             checkApiEventError(ev);
             if (ev) lastEvent = ev;
             await waitForDomSettled(prevAsin, 10000);
+          }
+        }
+
+        // 7. 开始采集第 1 页前再次确认指定节点仍处于激活状态（防止分页/排序切换意外重置类目）
+        if (locked.nodeId) {
+          const preCaptureVerify = verifyActiveNodeFilter(locked.nodeId, lastEvent);
+          if (!preCaptureVerify.ok) {
+            throw new Error(`节点 ID「${locked.nodeId}」在采集前失效（${preCaptureVerify.reason}），已中止抓取以免误抓全站数据`);
           }
         }
 
@@ -3208,6 +3395,7 @@
 
     session.stop = false;
     session.pause = false;
+    session.noticeHiddenByUser = false;
     session.status = 'running';
     session.statusNote = `准备续抓第 ${startPage}–${maxPages} 页...`;
     updatePanelUI();
@@ -4311,11 +4499,13 @@ ${runtimeScript}
     if (!modal) return;
     renderReportModalContent();
     modal.hidden = false;
+    updateCaptureNoticeUI();
   }
 
   function closeReportModal() {
     const modal = root?.getElementById('ss-modal');
     if (modal) modal.hidden = true;
+    updateCaptureNoticeUI();
   }
 
   function renderReportModalContent() {
@@ -4489,24 +4679,27 @@ ${runtimeScript}
     if (inp) inp.classList.toggle('input-error', Boolean(msg));
   }
 
-  async function openWindowGuardDialog() {
+  function openWindowGuardDialog() {
     if (!root) return;
     const guard = root.getElementById('ss-window-guard');
     const extra = root.getElementById('ss-wg-extra');
     if (!guard) return;
     guard.hidden = false;
+    updateCaptureNoticeUI();
     if (extra) extra.textContent = '正在检测同域标签页...';
-    const otherTabs = await countOtherSellerSpriteTabs(150);
-    if (extra) {
-      extra.textContent = otherTabs > 0
-        ? `检测到同一浏览器内还打开了 ${otherTabs} 个其他卖家精灵标签页；独立窗口可避免后台标签节流。`
-        : '浏览器安全限制无法直接读取当前窗口内是否有其他标签页；建议将本页拖出为独立窗口，或点击下方一键弹出独立窗口。';
-    }
+    return countOtherSellerSpriteTabs(150).then(otherTabs => {
+      if (extra) {
+        extra.textContent = otherTabs > 0
+          ? `检测到同一浏览器内还打开了 ${otherTabs} 个其他卖家精灵标签页；独立窗口可避免后台标签节流。`
+          : '浏览器安全限制无法直接读取当前窗口内是否有其他标签页；建议将本页拖出为独立窗口，或点击下方一键弹出独立窗口。';
+      }
+    });
   }
 
   function closeWindowGuardDialog() {
     const guard = root?.getElementById('ss-window-guard');
     if (guard) guard.hidden = true;
+    updateCaptureNoticeUI();
   }
 
   function readConfigFromPanel() {
@@ -4614,6 +4807,159 @@ ${runtimeScript}
     }
   }
 
+  function computeCaptureNoticePosition({
+    panelRect,
+    viewportWidth,
+    viewportHeight,
+    noticeWidth = 480,
+    noticeHeight = 168,
+    margin = 20,
+    gap = 18
+  } = {}) {
+    const vw = Math.max(320, Number(viewportWidth) || 1280);
+    const vh = Math.max(240, Number(viewportHeight) || 720);
+    const nw = Math.min(Number(noticeWidth) || 480, Math.max(240, vw - margin * 2));
+    const nh = Math.min(Number(noticeHeight) || 168, Math.max(120, vh - margin * 2));
+    const clampX = x => Math.round(Math.max(margin, Math.min(vw - nw - margin, x)));
+    const clampY = y => Math.round(Math.max(margin, Math.min(vh - nh - margin, y)));
+
+    if (!panelRect || panelRect.width <= 0 || panelRect.height <= 0) {
+      return { left: clampX((vw - nw) / 2), top: clampY((vh - nh) / 2), placement: 'center' };
+    }
+
+    const nearPanelTop = clampY(panelRect.top + Math.min(48, Math.max(0, (panelRect.height - nh) / 2)));
+    const nearPanelLeft = clampX(panelRect.left + (panelRect.width - nw) / 2);
+
+    const rightAvail = vw - panelRect.right - margin;
+    const leftAvail = panelRect.left - margin;
+    if (rightAvail >= nw + gap || leftAvail >= nw + gap) {
+      if (rightAvail >= leftAvail) {
+        return {
+          left: clampX(panelRect.right + gap),
+          top: nearPanelTop,
+          placement: 'right'
+        };
+      }
+      return {
+        left: clampX(panelRect.left - gap - nw),
+        top: nearPanelTop,
+        placement: 'left'
+      };
+    }
+
+    const bottomAvail = vh - panelRect.bottom - margin;
+    const topAvail = panelRect.top - margin;
+    if (bottomAvail >= nh + gap || topAvail >= nh + gap) {
+      if (bottomAvail >= topAvail) {
+        return {
+          left: nearPanelLeft,
+          top: clampY(panelRect.bottom + gap),
+          placement: 'bottom'
+        };
+      }
+      return {
+        left: nearPanelLeft,
+        top: clampY(panelRect.top - gap - nh),
+        placement: 'top'
+      };
+    }
+
+    const panelCenterY = (panelRect.top + panelRect.bottom) / 2;
+    const fallbackTop = panelCenterY < vh / 2 ? vh * 0.72 - nh / 2 : vh * 0.24 - nh / 2;
+    return { left: clampX((vw - nw) / 2), top: clampY(fallbackTop), placement: 'center' };
+  }
+
+  function positionCaptureNotice() {
+    if (!root) return;
+    const notice = root.getElementById('ss-capture-notice');
+    const panel = root.getElementById('panel');
+    if (!notice || notice.hidden || !panel) return;
+    const panelRect = panel.getBoundingClientRect();
+    const card = root.getElementById('ss-cn-card');
+    const cardRect = card ? card.getBoundingClientRect() : null;
+    const nw = cardRect && cardRect.width > 0 ? cardRect.width : 480;
+    const nh = cardRect && cardRect.height > 0 ? cardRect.height : 168;
+    const pos = computeCaptureNoticePosition({
+      panelRect,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      noticeWidth: nw,
+      noticeHeight: nh,
+      margin: 20
+    });
+    notice.style.left = `${pos.left}px`;
+    notice.style.top = `${pos.top}px`;
+    notice.dataset.placement = pos.placement;
+  }
+
+  function updateCaptureNoticeUI() {
+    if (!root) return;
+    const notice = root.getElementById('ss-capture-notice');
+    const restoreBtn = root.getElementById('ss-capture-notice-restore');
+    if (!notice || !restoreBtn) return;
+
+    const modalOpen = Boolean(root.getElementById('ss-modal') && !root.getElementById('ss-modal').hidden);
+    const guardOpen = Boolean(root.getElementById('ss-window-guard') && !root.getElementById('ss-window-guard').hidden);
+    const active = Boolean(runPromise) && session.status !== 'idle';
+
+    if (!active || modalOpen || guardOpen) {
+      notice.hidden = true;
+      restoreBtn.hidden = true;
+      return;
+    }
+
+    if (session.noticeHiddenByUser) {
+      notice.hidden = true;
+      restoreBtn.hidden = false;
+      return;
+    }
+
+    restoreBtn.hidden = true;
+    notice.hidden = false;
+
+    const paused = Boolean(session.pause) || session.status === 'paused';
+    const stopping = session.status === 'stopping';
+    notice.classList.toggle('is-paused', paused);
+    notice.classList.toggle('is-stopping', stopping);
+
+    const donePages = session.fetchedPages.length;
+    const asinCount = session.itemsByAsin.size;
+    const pillText = root.getElementById('ss-cn-pill-text');
+    const titleEl = root.getElementById('ss-cn-title');
+    const subEl = root.getElementById('ss-cn-sub');
+    const barEl = root.getElementById('ss-cn-bar');
+
+    if (paused) {
+      if (pillText) pillText.textContent = `已暂停 · 第 ${donePages}${session.totalPages ? ` / ${session.totalPages}` : ''} 页 · ${fmtInt(asinCount)} ASIN`;
+      if (titleEl) titleEl.textContent = '抓取已暂停，请勿关闭当前标签页';
+      if (subEl) subEl.textContent = '可在主浮窗点击「继续」恢复抓取，或点击「停止」生成报告';
+    } else if (stopping) {
+      if (pillText) pillText.textContent = `正在停止 · 已采集 ${fmtInt(asinCount)} ASIN`;
+      if (titleEl) titleEl.textContent = '正在停止抓取，请稍候';
+      if (subEl) subEl.textContent = '正在保存已获取的数据并准备打开多维分析弹窗';
+    } else {
+      if (pillText) {
+        pillText.textContent = donePages > 0
+          ? `第 ${donePages}${session.totalPages ? ` / ${session.totalPages}` : ''} 页 · 已采集 ${fmtInt(asinCount)} ASIN`
+          : `抓取运行中 · ${session.statusNote || '准备中'}`;
+      }
+      if (titleEl) titleEl.textContent = '正在抓取，请勿切换其他标签页';
+      if (subEl) subEl.textContent = '后台切页会触发浏览器降频，保持当前窗口在前台可避免抓取卡顿或超时';
+    }
+
+    if (barEl) {
+      const targetPages = session.totalPages
+        ? Math.min(Math.max(donePages, prefs.pageCount || 1), session.totalPages)
+        : Math.max(donePages, prefs.pageCount || 1);
+      const pct = donePages > 0
+        ? Math.max(10, Math.min(100, Math.round((donePages / Math.max(1, targetPages)) * 100)))
+        : 12;
+      barEl.style.width = `${pct}%`;
+    }
+
+    positionCaptureNotice();
+  }
+
   function updatePanelUI() {
     if (!root) return;
     const items = [...session.itemsByAsin.values()];
@@ -4655,6 +5001,8 @@ ${runtimeScript}
     root.getElementById('btn-csv').disabled = !hasData || active;
     root.getElementById('btn-json').disabled = !hasData || active;
     root.getElementById('btn-clear').disabled = !hasData || active;
+
+    updateCaptureNoticeUI();
   }
 
   function applyPanelPosition() {
@@ -4692,11 +5040,13 @@ ${runtimeScript}
       host.style.top = `${top}px`;
       panelPos.left = left;
       panelPos.top = top;
+      positionCaptureNotice();
     });
     const endDrag = () => {
       if (drag) {
         drag = null;
         savePos();
+        positionCaptureNotice();
       }
     };
     bar.addEventListener('pointerup', endDrag);
@@ -4716,6 +5066,7 @@ ${runtimeScript}
 :host { all: initial; color-scheme: light; font: 12.5px/1.48 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif; }
 * { box-sizing: border-box; }
 #panel {
+  position: relative; z-index: 5;
   width: 404px; max-width: calc(100vw - 20px); max-height: calc(100vh - 28px);
   display: flex; flex-direction: column; overflow: hidden;
   background: rgba(255, 255, 255, 0.96); backdrop-filter: saturate(180%) blur(20px);
@@ -4794,7 +5145,7 @@ button.tiny { font-size: 12px; padding: 1px 8px; min-width: 26px; background: #f
 
 /* ===== Modal Overlay (Apple Light Mode, Wide Adaptive) ===== */
 #ss-modal {
-  position: fixed; inset: 0; z-index: 2147483647;
+  position: fixed; inset: 0; z-index: 10;
   background: rgba(0, 0, 0, 0.34); backdrop-filter: blur(6px);
   display: flex; align-items: center; justify-content: center; padding: 20px 24px;
 }
@@ -4877,7 +5228,7 @@ button.tiny { font-size: 12px; padding: 1px 8px; min-width: 26px; background: #f
 .asin-link:hover { text-decoration: underline; }
 /* ===== Standalone Window Guard Modal ===== */
 #ss-window-guard {
-  position: fixed; inset: 0; z-index: 2147483647;
+  position: fixed; inset: 0; z-index: 10;
   background: rgba(0, 0, 0, 0.34); backdrop-filter: blur(6px);
   display: flex; align-items: center; justify-content: center; padding: 20px;
 }
@@ -4894,6 +5245,77 @@ button.tiny { font-size: 12px; padding: 1px 8px; min-width: 26px; background: #f
 #ss-wg-extra { margin-top: 8px; font-size: 11.5px; color: #6e6e73; background: #f5f5f7; padding: 7px 9px; border-radius: 7px; border: 1px solid #e5e5ea; }
 #ss-wg-actions { display: flex; flex-direction: column; gap: 7px; padding: 12px 20px 16px; background: #fbfbfd; border-top: 1px solid #e5e5ea; }
 #ss-wg-actions button { width: 100%; padding: 8px 12px; }
+
+/* ===== Adaptive Capture Reminder Overlay (Option A · Apple Glass) ===== */
+@keyframes ssNoticePulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.45; }
+}
+@keyframes ssNoticeShimmer {
+  0% { transform: translateX(-60%); }
+  100% { transform: translateX(260%); }
+}
+#ss-capture-notice {
+  position: fixed; z-index: 1; pointer-events: none;
+  transition: left 0.16s ease-out, top 0.16s ease-out;
+}
+#ss-capture-notice[hidden] { display: none; }
+#ss-cn-card {
+  position: relative; width: 480px; max-width: calc(100vw - 40px);
+  padding: 20px 26px 18px; border-radius: 18px;
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: saturate(180%) blur(18px);
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.14), 0 4px 16px rgba(15, 23, 42, 0.06);
+  text-align: center; pointer-events: none;
+}
+#ss-cn-hide {
+  position: absolute; top: 12px; right: 14px; pointer-events: auto;
+  padding: 3px 9px; border-radius: 7px; font-size: 11px; font-weight: 500;
+  background: rgba(0, 0, 0, 0.04); border: 1px solid transparent; color: #64748b;
+}
+#ss-cn-hide:hover { background: rgba(0, 0, 0, 0.08); color: #1d1d1f; }
+#ss-cn-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: #ecfdf5; color: #15803d; font-variant-numeric: tabular-nums;
+}
+#ss-cn-dot {
+  width: 8px; height: 8px; border-radius: 999px; background: #22c55e;
+  animation: ssNoticePulse 1.6s ease-in-out infinite;
+}
+#ss-cn-title {
+  margin-top: 12px; font-size: 22px; line-height: 1.35; font-weight: 800;
+  letter-spacing: -0.02em; color: #1d1d1f;
+}
+#ss-cn-sub { margin-top: 6px; font-size: 12px; line-height: 1.45; color: #6e6e73; }
+.ss-cn-track {
+  position: relative; margin-top: 15px; height: 6px; width: 100%;
+  border-radius: 999px; background: #e5e7eb; overflow: hidden;
+}
+#ss-cn-bar {
+  position: relative; height: 100%; width: 12%; border-radius: 999px;
+  background: #0071e3; transition: width 0.3s ease; overflow: hidden;
+}
+#ss-cn-bar::after {
+  content: ''; position: absolute; inset: 0; width: 40%;
+  background: rgba(255, 255, 255, 0.45);
+  animation: ssNoticeShimmer 1.8s ease-in-out infinite;
+}
+#ss-capture-notice.is-paused #ss-cn-pill { background: #fef3c7; color: #b45309; }
+#ss-capture-notice.is-paused #ss-cn-dot { background: #f59e0b; animation: none; }
+#ss-capture-notice.is-paused #ss-cn-bar { background: #f59e0b; }
+#ss-capture-notice.is-paused #ss-cn-bar::after,
+#ss-capture-notice.is-stopping #ss-cn-bar::after { animation: none; display: none; }
+#ss-capture-notice-restore {
+  position: fixed; right: 16px; bottom: 16px; z-index: 2; pointer-events: auto;
+  padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: rgba(255, 255, 255, 0.94); color: #1d1d1f;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+#ss-capture-notice-restore[hidden] { display: none; }
+#ss-capture-notice-restore:hover { background: #ffffff; }
 </style>
 
 <div id="panel" class="${panelPos.collapsed ? 'collapsed' : ''}">
@@ -5055,6 +5477,22 @@ button.tiny { font-size: 12px; padding: 1px 8px; min-width: 26px; background: #f
     </div>
   </div>
 </div>
+
+<div id="ss-capture-notice" hidden>
+  <div id="ss-cn-card">
+    <button id="ss-cn-hide" type="button" title="本次抓取暂时隐藏">隐藏</button>
+    <div id="ss-cn-pill">
+      <span id="ss-cn-dot"></span>
+      <span id="ss-cn-pill-text">抓取运行中</span>
+    </div>
+    <div id="ss-cn-title">正在抓取，请勿切换其他标签页</div>
+    <div id="ss-cn-sub">后台切页会触发浏览器降频，保持当前窗口在前台可避免抓取卡顿或超时</div>
+    <div class="ss-cn-track">
+      <div id="ss-cn-bar"></div>
+    </div>
+  </div>
+</div>
+<button id="ss-capture-notice-restore" type="button" hidden>显示抓取提醒</button>
 `;
 
     document.body.appendChild(host);
@@ -5103,6 +5541,7 @@ button.tiny { font-size: 12px; padding: 1px 8px; min-width: 26px; background: #f
       root.getElementById('panel').classList.toggle('collapsed', panelPos.collapsed);
       root.getElementById('btn-toggle').textContent = panelPos.collapsed ? '+' : '−';
       savePos();
+      positionCaptureNotice();
     };
     root.getElementById('btn-start').onclick = () => void startCapture();
     root.getElementById('btn-continue').onclick = () => void continueCapture(session.continueCount);
@@ -5217,8 +5656,20 @@ button.tiny { font-size: 12px; padding: 1px 8px; min-width: 26px; background: #f
       if (e.target.id === 'ss-window-guard') closeWindowGuardDialog();
     });
 
+    root.getElementById('ss-cn-hide').onclick = () => {
+      session.noticeHiddenByUser = true;
+      updateCaptureNoticeUI();
+    };
+    root.getElementById('ss-capture-notice-restore').onclick = () => {
+      session.noticeHiddenByUser = false;
+      updateCaptureNoticeUI();
+    };
+
     makeDraggable();
-    window.addEventListener('resize', applyPanelPosition);
+    window.addEventListener('resize', () => {
+      applyPanelPosition();
+      positionCaptureNotice();
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && runPromise) {
         log('W', '检测到当前标签页切入后台，建议保持独立窗口前台可见以免浏览器降频');
@@ -5273,7 +5724,8 @@ button.tiny { font-size: 12px; padding: 1px 8px; min-width: 26px; background: #f
       buildAsinCsvContent,
       buildStandaloneHtmlReport,
       extractQuerySignature,
-      detectQueryChange
+      detectQueryChange,
+      computeCaptureNoticePosition
     });
     return;
   }
