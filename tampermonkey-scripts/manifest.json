@@ -1,6 +1,17 @@
 {
-  "generatedAt": "2026-11-30T06:51:15.416Z",
+  "generatedAt": "2026-11-30T08:07:04.709Z",
   "scripts": [
+    {
+      "id": "sellersprite-competitor-lookup-analyzer",
+      "name": "卖家精灵查竞品多维分析采集器",
+      "version": "1.4.0",
+      "description": "在卖家精灵查竞品页提供Apple浅色风格可拖动/可最小化浮窗：页面打开即主动监听返回；支持站点/月份/纯数字节点ID/分页器/排序自动执行并翻页抓取；开始前提示拖出为独立窗口；宽屏弹窗呈现多维销量贡献，支持导出交互式单HTML报告及全量完整字段格式化数据。",
+      "updated": "2026-11-30",
+      "file": "sellersprite-competitor-lookup-analyzer/sellersprite-competitor-lookup-analyzer.user.js",
+      "match": [
+        "https://www.sellersprite.com/v3/competitor-lookup*"
+      ]
+    },
     {
       "id": "amazon-category-insights-json-capture",
       "name": "Amazon 类目洞察数据采集器",
@@ -67,17 +78,6 @@
       "match": [
         "https://www.liftsupportsdepot.com/*",
         "https://webcache.yiparts.com/*"
-      ]
-    },
-    {
-      "id": "sellersprite-competitor-lookup-analyzer",
-      "name": "卖家精灵查竞品多维分析采集器",
-      "version": "1.3.0",
-      "description": "在卖家精灵查竞品页提供Apple浅色风格可拖动/可最小化浮窗：页面打开即主动监听返回；支持站点/月份/纯数字节点ID/分页器/排序自动执行并翻页抓取；开始前提示拖出为独立窗口；宽屏弹窗呈现多维销量贡献，支持导出交互式单HTML报告及全量ASIN格式化数据。",
-      "updated": "2026-11-29",
-      "file": "sellersprite-competitor-lookup-analyzer/sellersprite-competitor-lookup-analyzer.user.js",
-      "match": [
-        "https://www.sellersprite.com/v3/competitor-lookup*"
       ]
     }
   ]

@@ -113,6 +113,11 @@ test('navigation renders per-script dates and explicitly labels unknown dates', 
     fetch: async () => ({ ok: true, json: async () => ({ scripts }) }),
   });
   assert.deepEqual([...list.innerHTML.matchAll(/<span class="date">([^<]*)<\/span>/g)].map(m => m[1]), [
-    '更新于 2020-01-02', '更新于 2020-02-03', '更新日期未知', '更新日期未知',
+    '更新于 2020-02-03', '更新于 2020-01-02', '更新日期未知', '更新日期未知',
   ]);
+});
+
+test('manifest sorts scripts by update date descending with unknown dates last', () => {
+  const repo = fixture(); addScript(repo, 'new-script'); build(repo);
+  assert.deepEqual(manifest(repo).scripts.map(s => s.id), ['beta', 'alpha', 'new-script']);
 });

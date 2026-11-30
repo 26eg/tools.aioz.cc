@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         卖家精灵查竞品多维分析采集器
 // @namespace    https://www.sellersprite.com/v3/competitor-lookup
-// @version      1.3.0
-// @description  在卖家精灵查竞品页提供Apple浅色风格可拖动/可最小化浮窗：页面打开即主动监听返回；支持站点/月份/纯数字节点ID/分页器/排序自动执行并翻页抓取；开始前提示拖出为独立窗口；宽屏弹窗呈现多维销量贡献，支持导出交互式单HTML报告及全量ASIN格式化数据。
+// @version      1.4.0
+// @description  在卖家精灵查竞品页提供Apple浅色风格可拖动/可最小化浮窗：页面打开即主动监听返回；支持站点/月份/纯数字节点ID/分页器/排序自动执行并翻页抓取；开始前提示拖出为独立窗口；宽屏弹窗呈现多维销量贡献，支持导出交互式单HTML报告及全量完整字段格式化数据。
 // @homepageURL  https://tools.aioz.cc/tampermonkey-scripts/
 // @updateURL    https://tools.aioz.cc/tampermonkey-scripts/sellersprite-competitor-lookup-analyzer/sellersprite-competitor-lookup-analyzer.user.js
 // @downloadURL  https://tools.aioz.cc/tampermonkey-scripts/sellersprite-competitor-lookup-analyzer/sellersprite-competitor-lookup-analyzer.user.js
@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.3.0';
+  const VERSION = '1.4.0';
   const PREF_KEY = 'ss_comp_lookup_analyzer_v1_prefs';
   const POS_KEY = 'ss_comp_lookup_analyzer_v1_pos';
   const API_PATH_MATCH = /\/(?:v3\/)?api\/competing-lookup(?:\b|\/|\?|$)/i;
@@ -261,7 +261,9 @@
   }
 
   function csvSafeCell(v) {
+    if (typeof v === 'number' && Number.isFinite(v)) return `"${String(v)}"`;
     const s = str(v).replace(/\r?\n/g, ' ');
+    if (/^-?\d+(?:\.\d+)?%?$/.test(s)) return `"${s}"`;
     const guarded = /^[=+@\-\t\r]/.test(s) ? `'${s}` : s;
     return `"${guarded.replace(/"/g, '""')}"`;
   }
@@ -556,10 +558,138 @@
     return undefined;
   }
 
+  function parseRankOrInt(val) {
+    if (val === null || val === undefined || val === '' || val === '-' || val === '--') return null;
+    const cleaned = typeof val === 'number' ? val : str(val).replace(/^[#\s+]+/, '');
+    const n = parseNumber(cleaned);
+    return n === null ? null : Math.round(n);
+  }
+
+  function parseBoolFlag(val) {
+    const s = str(val).trim();
+    if (val === true || val === 1 || val === '1' || /^(true|yes|y|是|有)$/i.test(s)) return true;
+    if (val === false || val === 0 || val === '0' || /^(false|no|n|否|无)$/i.test(s)) return false;
+    return null;
+  }
+
+  function normalizeBadgesText(raw) {
+    const out = [];
+    const add = v => {
+      const s = cleanText(v);
+      if (s && s !== '-' && s !== '--' && !out.includes(s)) out.push(s);
+    };
+    const rawBadge = pickFirst(raw, ['badges', 'badge', 'tagList', 'tags', 'productTags']);
+    if (Array.isArray(rawBadge)) {
+      for (const item of rawBadge) {
+        if (typeof item === 'string') add(item);
+        else if (item && typeof item === 'object') add(item.name || item.label || item.text || item.code);
+      }
+    } else if (typeof rawBadge === 'string') {
+      add(rawBadge);
+    }
+    const bs = raw.bestSeller ?? raw.isBestSeller ?? raw.bsBadge;
+    if (typeof bs === 'string' && bs.trim() && !/^(false|no|n|0|否|无)$/i.test(bs.trim())) add(bs);
+    else if (parseBoolFlag(bs) === true) add('Best Seller');
+
+    const ac = raw.amazonChoice ?? raw.isAmazonChoice ?? raw.acBadge;
+    if (typeof ac === 'string' && ac.trim() && !/^(false|no|n|0|否|无)$/i.test(ac.trim())) add(ac);
+    else if (parseBoolFlag(ac) === true) add("Amazon's Choice");
+
+    const nr = raw.newRelease;
+    if (typeof nr === 'string' && nr.trim() && !/^(false|no|n|0|否|无)$/i.test(nr.trim())) add(nr);
+    else if (parseBoolFlag(nr) === true) add('New Release');
+
+    return out.join(' / ');
+  }
+
+  function parseMonthlyTrendMap(arr, jsonStr) {
+    const map = {};
+    if (Array.isArray(arr)) {
+      for (const entry of arr) {
+        if (!entry || typeof entry !== 'object') continue;
+        const k = str(entry.dk ?? entry.month ?? entry.date ?? '').trim();
+        const v = Number(entry.sales ?? entry.units ?? entry.value);
+        if (/^\d{6}$/.test(k) && Number.isFinite(v)) map[k] = v;
+      }
+    }
+    if (typeof jsonStr === 'string' && jsonStr.trim().startsWith('{')) {
+      try {
+        const obj = JSON.parse(jsonStr);
+        if (obj && typeof obj === 'object') {
+          for (const [k, rawV] of Object.entries(obj)) {
+            const v = Number(rawV);
+            if (/^\d{6}$/.test(k) && Number.isFinite(v) && map[k] === undefined) {
+              map[k] = v;
+            }
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    const sorted = {};
+    for (const k of Object.keys(map).sort()) sorted[k] = map[k];
+    return sorted;
+  }
+
+  function formatOverviewsText(raw) {
+    if (!raw) return '';
+    let obj = raw;
+    if (typeof raw === 'string') {
+      const s = raw.trim();
+      if (!s) return '';
+      if (s.startsWith('{')) {
+        try { obj = JSON.parse(s); } catch { return cleanText(s); }
+      } else {
+        return cleanText(s);
+      }
+    }
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+      return Object.entries(obj)
+        .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+        .map(([k, v]) => `${cleanText(k)}: ${cleanText(v)}`)
+        .join(' | ');
+    }
+    return '';
+  }
+
+  function formatWeightVal(val, unit = '') {
+    if (val === null || val === undefined || val === '' || val === '-' || val === '--') return '';
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return unit ? `${val} ${cleanText(unit)}` : String(val);
+    }
+    const s = cleanText(val);
+    if (!s || s === '-' || s === '--') return '';
+    return unit && !/[a-zA-Z]/.test(s) ? `${s} ${cleanText(unit)}` : s;
+  }
+
+  function formatDimVal(val, unit = '') {
+    if (val === null || val === undefined || val === '' || val === '-' || val === '--') return '';
+    const s = cleanText(val);
+    if (!s || s === '-' || s === '--') return '';
+    return unit && !/[a-zA-Z]/.test(s) ? `${s} ${cleanText(unit)}` : s;
+  }
+
+  function parseWeightAndDimensions(lines) {
+    const joined = (lines || []).map(cleanText).filter(Boolean).join(' ');
+    if (!joined) return { weight: '', dimensions: '' };
+    const wMatch = /\b\d+(?:\.\d+)?\s*(?:pounds?|lbs?|ounces?|oz|kilograms?|kgs?|grams?|g)\b/i.exec(joined);
+    const dMatch = /\b\d+(?:\.\d+)?\s*[x×*]\s*\d+(?:\.\d+)?\s*[x×*]\s*\d+(?:\.\d+)?(?:\s*(?:inches?|inch|in|cm|mm))?\b/i.exec(joined);
+    return {
+      weight: wMatch ? cleanText(wMatch[0]) : '',
+      dimensions: dMatch ? cleanText(dMatch[0]) : ''
+    };
+  }
+
   function normalizeApiItems(rawItems) {
     if (!Array.isArray(rawItems) || !rawItems.length) return [];
     const profitMult = detectBatchProfitMultiplier(rawItems, x =>
       pickFirst(x, ['profit', 'profitRate', 'grossMargin', 'margin', 'profitMargin'])
+    );
+    const growthMult = detectBatchProfitMultiplier(rawItems, x =>
+      pickFirst(x, ['totalUnitsGrowth', 'unitsGrowth', 'salesGrowth', 'monthlyUnitsGrowth', 'growthRate', 'momGrowth', 'unitsMom'])
+    );
+    const amountGrowthMult = detectBatchProfitMultiplier(rawItems, x => x.totalAmountGrowth);
+    const reviewRateMult = detectBatchProfitMultiplier(rawItems, x =>
+      pickFirst(x, ['reviewsRate', 'reviewRate', 'commentRate'])
     );
 
     const out = [];
@@ -572,50 +702,199 @@
       const parent = /^[A-Z0-9]{10}$/.test(parentRaw) ? parentRaw : '';
       const title = cleanText(pickFirst(raw, ['title', 'productTitle', 'name']));
       const brand = cleanText(pickFirst(raw, ['brand', 'brandName']));
+      const sku = cleanText(pickFirst(raw, ['sku', 'variationAttr']));
+      const imageUrl = cleanText(pickFirst(raw, ['imageUrl', 'image', 'imgUrl', 'picUrl', 'mainImage', 'productImg']));
+      const bigImageUrl = cleanText(raw.bigImageUrl);
+      const hasAPlus = parseBoolFlag(pickFirst(raw, ['ebc', 'aPlus', 'hasAPlus', 'aplus', 'isAPlus']));
+      const hasVideo = parseBoolFlag(pickFirst(raw, ['video', 'hasVideo']));
+      const badges = normalizeBadgesText(raw);
+
+      const bsrRank = parseRankOrInt(pickFirst(raw, ['bsrRank', 'bsr', 'rank', 'bigCategoryRank', 'rootBsr']));
+      const bsrCategory = cleanText(pickFirst(raw, ['bsrLabel', 'categoryName', 'bsrCategory', 'rootCategory', 'bigCategory', 'department']));
+      const bsrRankCv = parseRankOrInt(pickFirst(raw, ['bsrRankCv', 'bsrChange']));
+      const bsrRankCr = parseNumber(pickFirst(raw, ['bsrRankCr', 'bsrChangeRate']));
+
+      let subBsrRank = parseRankOrInt(pickFirst(raw, ['subBsr', 'subBsrRank', 'smallBsr', 'nodeRank', 'subRank', 'leafBsr']));
+      let subBsrCategory = cleanText(pickFirst(raw, ['subBsrCategory', 'subCategory', 'leafCategory', 'smallCategory']));
+      const subList = Array.isArray(raw.subcategories) ? raw.subcategories
+        : (Array.isArray(raw.ranks) ? raw.ranks : (Array.isArray(raw.subRanks) ? raw.subRanks : null));
+      if (subList && subList.length) {
+        const firstSub = subList[0];
+        if (firstSub && typeof firstSub === 'object') {
+          if (subBsrRank === null) subBsrRank = parseRankOrInt(pickFirst(firstSub, ['rank', 'bsr', 'subBsr']));
+          if (!subBsrCategory) subBsrCategory = cleanText(pickFirst(firstSub, ['label', 'category', 'name', 'nodeName']));
+        }
+      }
 
       const childSalesRawVal = pickFirst(raw, ['amzUnit', 'amz_unit', 'childUnits', 'childUnit', 'amzBought', 'childSales']);
       const childSalesParsed = parseSalesValue(childSalesRawVal);
-      const parentUnitsParsed = parseSalesValue(pickFirst(raw, ['units', 'monthlyUnits', 'sales', 'monthUnits']));
+      const childRevenue = parseNumber(pickFirst(raw, ['subTotalAmount', 'amzRevenue', 'amzAmt', 'childRevenue', 'childSalesAmount', 'childAmt', 'amzSalesAmount']));
+      const parentUnitsParsed = parseSalesValue(pickFirst(raw, ['totalUnits', 'units', 'monthlyUnits', 'sales', 'monthUnits']));
+      const parentSalesGrowth = normalizeProfitValue(
+        pickFirst(raw, ['totalUnitsGrowth', 'unitsGrowth', 'salesGrowth', 'monthlyUnitsGrowth', 'growthRate', 'momGrowth', 'unitsMom']),
+        growthMult
+      );
+      const parentSalesGrowthYoy = parseNumber(raw.totalUnitsGrowthYoy);
+      const parentRevenue = parseNumber(pickFirst(raw, ['totalAmount', 'revenue', 'monthlyRevenue', 'salesAmount', 'amt', 'monthRevenue', 'parentRevenue']));
+      const parentAmountGrowth = normalizeProfitValue(raw.totalAmountGrowth, amountGrowthMult);
+      const averagePrice = parseNumber(raw.averagePrice);
+      const variations = parseRankOrInt(pickFirst(raw, ['variations', 'variationCount', 'variants', 'variantCount', 'childrenCount']));
+
+      const parentSalesTrend = parseMonthlyTrendMap(raw.trends, raw.salesTrend);
+      const childSalesTrend = parseMonthlyTrendMap(raw.amzUnitTrends, raw.amzUnitTrend);
+
       const price = parseNumber(pickFirst(raw, ['price', 'buyboxPrice', 'salePrice']));
+      const rawPrimePrice = parseNumber(raw.primeExclusivePrice);
+      const primeExclusivePrice = rawPrimePrice !== null && rawPrimePrice >= 0 ? rawPrimePrice : null;
+      const coupon = cleanText(raw.coupon);
+      const qaCount = parseRankOrInt(pickFirst(raw, ['qa', 'qaCount', 'questions', 'questionCount', 'answeredQuestions']));
+      const reviews = parseRankOrInt(pickFirst(raw, ['reviews', 'reviewCount', 'ratings', 'ratingCount']));
+      const monthlyReviews = parseRankOrInt(pickFirst(raw, ['reviewsIncreasement', 'monthlyReviews', 'reviewsIncrease', 'monthReviews', 'newReviews', 'reviewsIncrement', 'ratingsInc']));
+      const reviewsDelta = parseRankOrInt(raw.reviewsDelta);
+      const rating = parseNumber(pickFirst(raw, ['rating', 'star', 'stars', 'score', 'avgRating']));
+      const reviewRate = normalizeProfitValue(
+        pickFirst(raw, ['reviewsRate', 'reviewRate', 'commentRate']),
+        reviewRateMult
+      );
+
       const fbaFee = parseNumber(pickFirst(raw, ['fba', 'fbaFee', 'fbaFees']));
       const profitRaw = pickFirst(raw, ['profit', 'profitRate', 'grossMargin', 'margin', 'profitMargin']);
       const profitPct = normalizeProfitValue(profitRaw, profitMult);
       const availableDate = parseDateStr(pickFirst(raw, ['availableDate', 'available_date', 'listedDate', 'dateFirstAvailable', 'openDate']));
+      const availableDays = parseRankOrInt(raw.availableDays);
+      const firstReviewDate = parseDateStr(raw.firstReviewDate);
 
-      const fulfillment = normalizeFulfillment(pickFirst(raw, ['fulfillment', 'delivery', 'shipType', 'fulfillmentType', 'deliveryType']));
+      const sellerCount = parseRankOrInt(pickFirst(raw, ['sellers', 'sellerCount', 'offerCount', 'offers', 'merchantCount']));
+      const fulfillment = normalizeFulfillment(pickFirst(raw, ['fulfillment', 'delivery', 'shipType', 'fulfillmentType', 'deliveryType', 'sellerType']));
+      const rawShip = parseNumber(pickFirst(raw, ['deliveryPrice', 'shippingFee', 'buyerShipping', 'freight', 'deliveryFee', 'shipping']));
+      const shippingFee = rawShip !== null && rawShip >= 0 ? rawShip : null;
+      const sellerId = cleanText(raw.sellerId || raw.sellerDto?.sellerId);
       const buyboxSeller = cleanText(pickFirst(raw, ['buyboxSeller', 'sellerName', 'buyBoxSeller', 'seller']));
       const sellerType = cleanText(pickFirst(raw, ['sellerType', 'buyboxType', 'sellerRole']));
-      const sellerNation = normalizeNationCode(pickFirst(raw, ['sellerNation', 'nation', 'country', 'sellerCountry', 'buyboxNation', 'sellerLocation']));
+      const sellerNation = normalizeNationCode(
+        pickFirst(raw, ['sellerNation', 'nation', 'country', 'sellerCountry', 'buyboxNation', 'sellerLocation']) ||
+        raw.sellerDto?.nation
+      );
+      const sellerBusinessName = cleanText(raw.sellerDto?.businessName);
+      const sellerBusinessAddress = cleanText(raw.sellerDto?.businessAddress);
+      const sellerRating = parseNumber(raw.sellerDto?.rating);
+      const sellerPositiveRate = parseNumber(raw.sellerDto?.positive);
+      const sellerReviewCount = parseRankOrInt(raw.sellerDto?.reviews);
+      const sellerProductCount = parseRankOrInt(raw.sellerDto?.products);
+      const lqs = parseNumber(pickFirst(raw, ['lqs', 'listingQualityScore', 'qualityScore']));
+
+      const itemWeight = formatWeightVal(
+        pickFirst(raw, ['weight', 'itemWeight', 'productWeight', 'itemWeightStr']),
+        pickFirst(raw, ['itemWeightUnit', 'weightUnit'])
+      );
+      const itemWeightMetric = cleanText(raw.weightTag);
+      const itemDimensions = formatDimVal(
+        pickFirst(raw, ['dimensions', 'itemDimensions', 'productDimensions', 'itemDimension', 'itemSize']),
+        pickFirst(raw, ['itemDimensionUnit', 'dimensionUnit'])
+      );
+      const itemDimensionsMetric = cleanText(raw.dimensionsTag);
+      const pkgWeight = formatWeightVal(
+        pickFirst(raw, ['pkgWeight', 'packageWeight', 'pkgWeightStr', 'shippingWeight']),
+        pickFirst(raw, ['pkgWeightUnit'])
+      );
+      const pkgWeightMetric = cleanText(raw.pkgWeightTag);
       const sizeTierRaw = pickFirst(raw, ['dimensionsTypeDesc', 'pkgDimensionType', 'packageDimensionType', 'dimensionsType', 'sizeTier', 'packageSizeTier', 'dimensionType']);
       const sizeTier = normalizeSizeTier(sizeTierRaw);
-      const pkgDimensions = cleanText(pickFirst(raw, ['pkgDimensions', 'packageDimensions', 'dimensions']));
+      const pkgDimensions = formatDimVal(
+        pickFirst(raw, ['pkgDimensions', 'packageDimensions']),
+        pickFirst(raw, ['pkgDimensionUnit'])
+      );
+      const pkgDimensionsMetric = cleanText(raw.pkgDimensionsTag);
+      const pkgVolumeWeight = parseNumber(raw.pkgVolumeWeights);
+
+      const nodeIdPath = cleanText(raw.nodeIdPath);
+      const categoryPathEn = cleanText(pickFirst(raw, ['nodeLabelPath', 'categoryPathEn', 'enCategoryPath', 'browseNodePath']));
+      const categoryPathZh = cleanText(pickFirst(raw, ['nodeLabelPathLocale', 'nodeLabelPathZh', 'nodeLabelPathCn', 'cnNodeLabelPath', 'categoryPathZh', 'nodeLabelLocale']));
+      const overviews = formatOverviewsText(raw.overviews);
 
       const sellerGroup = normalizeSellerGroup({ fulfillment, sellerType, buyboxSeller, sellerNation });
+
+      let rawApi = null;
+      try { rawApi = JSON.parse(JSON.stringify(raw)); } catch { rawApi = { ...raw }; }
 
       out.push({
         asin,
         parent: parent || asin,
         title,
         brand,
+        sku,
+        imageUrl,
+        bigImageUrl,
+        hasAPlus,
+        hasVideo,
+        badges,
+        bsrRank,
+        bsrCategory,
+        bsrRankCv,
+        bsrRankCr,
+        subBsrRank,
+        subBsrCategory,
         childSales: childSalesParsed.value,
         childSalesKnown: childSalesParsed.known,
         childSalesUnbadged: childSalesParsed.isUnbadged,
         childSalesRaw: childSalesParsed.raw,
+        childRevenue,
         parentUnits: parentUnitsParsed.value,
         parentUnitsKnown: parentUnitsParsed.known,
+        parentSalesGrowth,
+        parentSalesGrowthYoy,
+        parentRevenue,
+        parentAmountGrowth,
+        averagePrice,
+        variations,
+        parentSalesTrend,
+        childSalesTrend,
         price,
+        primeExclusivePrice,
+        coupon,
+        qaCount,
+        reviews,
+        monthlyReviews,
+        reviewsDelta,
+        rating,
+        reviewRate,
         fbaFee,
         profitPct,
         availableDate,
+        availableDays,
+        firstReviewDate,
+        sellerCount,
         fulfillment,
+        shippingFee,
+        sellerId,
         buyboxSeller,
         sellerType,
         sellerNation: sellerGroup.nation,
         sellerGroupKey: sellerGroup.key,
         sellerGroupLabel: sellerGroup.label,
+        sellerBusinessName,
+        sellerBusinessAddress,
+        sellerRating,
+        sellerPositiveRate,
+        sellerReviewCount,
+        sellerProductCount,
+        lqs,
+        itemWeight,
+        itemWeightMetric,
+        itemDimensions,
+        itemDimensionsMetric,
+        pkgWeight,
+        pkgWeightMetric,
         sizeTier,
         sizeTierRaw: cleanText(sizeTierRaw),
         pkgDimensions,
+        pkgDimensionsMetric,
+        pkgVolumeWeight,
+        nodeIdPath,
+        categoryPathEn,
+        categoryPathZh,
+        overviews,
+        rawApi,
         source: 'api'
       });
     }
@@ -662,24 +941,40 @@
     const headers = ths.map(th => cleanText(th.textContent));
     const idx = {
       info: headers.findIndex(h => h.includes('产品信息')),
+      bsr: headers.findIndex(h => h.includes('大类BSR') || (h.includes('BSR') && !h.includes('增长'))),
       parentUnits: headers.findIndex(h => h.includes('销量(父)') || h === '销量'),
-      parentRevenue: headers.findIndex(h => h === '销售额'),
+      parentRevenue: headers.findIndex(h => h.includes('销售额') && !h.includes('子体')),
       childSales: headers.findIndex(h => h.includes('子体销量')),
+      variations: headers.findIndex(h => h.includes('变体数')),
       price: headers.findIndex(h => h.includes('价格')),
+      reviews: headers.findIndex(h => h.includes('评分数')),
+      rating: headers.findIndex(h => h.includes('评分') && !h.includes('评分数')),
       fbaProfit: headers.findIndex(h => h.includes('FBA') && h.includes('毛利率')),
       availableDate: headers.findIndex(h => h.includes('上架时间')),
+      sellers: headers.findIndex(h => h.includes('卖家数')),
       fulfillment: headers.findIndex(h => h.includes('配送')),
-      pkgDim: headers.findIndex(h => h.includes('包装尺寸'))
+      buybox: headers.findIndex(h => /BuyBox/i.test(h)),
+      lqs: headers.findIndex(h => /LQS/i.test(h)),
+      itemDim: headers.findIndex(h => h.includes('商品重量') || h.includes('商品尺寸')),
+      pkgDim: headers.findIndex(h => h.includes('包装重量') || h.includes('包装尺寸'))
     };
     return {
       info: idx.info >= 0 ? idx.info : 3,
+      bsr: idx.bsr,
       parentUnits: idx.parentUnits >= 0 ? idx.parentUnits : 6,
       parentRevenue: idx.parentRevenue >= 0 ? idx.parentRevenue : 7,
       childSales: idx.childSales >= 0 ? idx.childSales : 8,
+      variations: idx.variations,
       price: idx.price >= 0 ? idx.price : 10,
+      reviews: idx.reviews,
+      rating: idx.rating,
       fbaProfit: idx.fbaProfit >= 0 ? idx.fbaProfit : 13,
       availableDate: idx.availableDate >= 0 ? idx.availableDate : 14,
+      sellers: idx.sellers,
       fulfillment: idx.fulfillment >= 0 ? idx.fulfillment : 15,
+      buybox: idx.buybox,
+      lqs: idx.lqs,
+      itemDim: idx.itemDim,
       pkgDim: idx.pkgDim
     };
   }
@@ -698,7 +993,12 @@
     let sellerNation = '';
     let fulfillmentHint = '';
     let pkgDimensions = '';
+    let pkgWeight = '';
     let sizeTierRaw = '';
+    let categoryPathEn = '';
+    let categoryPathZh = '';
+    let subBsrRank = null;
+    let subBsrCategory = '';
 
     for (const el of items) {
       const txt = cleanText(el.textContent);
@@ -737,14 +1037,40 @@
           const pm = /\(([^)]+)\)\s*$/.exec(txt);
           if (pm) sizeTierRaw = pm[1];
         }
+      } else if (txt.includes('浏览同类目')) {
+        categoryPathEn = cleanText(txt.replace(/^.*?浏览同类目\s*[:：]\s*/i, '').replace(/\s*(BS榜单|新品榜|市场分析|找相似|查专利).*$/i, ''));
+      } else if (txt.includes('中文类目名')) {
+        const afterZh = cleanText(txt.replace(/^.*?中文类目名\s*[:：]\s*/i, ''));
+        const subM = /#([\d,]+)\s+in\s+([^\n]+)$/i.exec(afterZh);
+        if (subM) {
+          subBsrRank = parseRankOrInt(subM[1]);
+          subBsrCategory = cleanText(subM[2]);
+          categoryPathZh = cleanText(afterZh.slice(0, subM.index));
+        } else {
+          categoryPathZh = afterZh;
+        }
       }
     }
 
-    // Fallback text scan if `.info-item` spans weren't matched
+    const full = str(expandTr.innerText || expandTr.textContent || '');
     if (!sizeTierRaw) {
-      const full = cleanText(expandTr.textContent);
-      const sm = /包装尺寸\s*[:：][^()]*\(([^)]+)\)/.exec(full);
+      const sm = /包装尺寸\s*[:：][^()]*\(([^)]+)\)/.exec(cleanText(full));
       if (sm) sizeTierRaw = sm[1];
+    }
+    if (!categoryPathEn) {
+      const em = /浏览同类目\s*[:：]\s*([^\n]+)/.exec(full);
+      if (em) categoryPathEn = cleanText(em[1].replace(/\s*(BS榜单|新品榜|市场分析|找相似|查专利).*$/i, ''));
+    }
+    if (!categoryPathZh) {
+      const zm = /中文类目名\s*[:：]\s*([^\n#]+)/.exec(full);
+      if (zm) categoryPathZh = cleanText(zm[1]);
+    }
+    if (subBsrRank === null) {
+      const bm = /#([\d,]+)\s+in\s+([^\n]+)/i.exec(full);
+      if (bm) {
+        subBsrRank = parseRankOrInt(bm[1]);
+        subBsrCategory = cleanText(bm[2]);
+      }
     }
 
     return {
@@ -752,9 +1078,14 @@
       sellerType,
       sellerNation,
       fulfillmentHint,
+      pkgWeight,
       pkgDimensions,
       sizeTierRaw,
-      sizeTier: normalizeSizeTier(sizeTierRaw)
+      sizeTier: normalizeSizeTier(sizeTierRaw),
+      categoryPathEn,
+      categoryPathZh,
+      subBsrRank,
+      subBsrCategory
     };
   }
 
@@ -788,25 +1119,73 @@
       const title = cleanText(titleEl?.getAttribute('title') || titleEl?.textContent || '');
       const brandMatch = /品牌\s*[:：]\s*([^\n]+?)(?:\s+(?:类目|BSR|上架|$)|$)/.exec(str(infoTd?.innerText || infoTd?.textContent || ''));
       const brand = cleanText(brandMatch ? brandMatch[1] : '');
+      const imgEl = infoTd?.querySelector('img');
+      const imageUrl = cleanText(imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src') || '');
+      const hasAPlus = /\bA\+\b/.test(infoText) || Boolean(infoTd?.querySelector('[class*="a-plus"], [class*="aplus"]'));
+      const badgeTexts = Array.from(infoTd?.querySelectorAll('.badge, .tag, .el-tag, [class*="badge"]') || [])
+        .map(el => cleanText(el.textContent))
+        .filter(t => t && t !== 'A+');
+      if (/\b畅销\b/.test(infoText) && !badgeTexts.includes('畅销')) badgeTexts.push('畅销');
+      const badges = [...new Set(badgeTexts)].join(' / ');
+
+      const bsrLines = col.bsr >= 0 ? cellLines(tds[col.bsr]) : [];
+      const bsrRank = parseRankOrInt(bsrLines[0]);
+      const bsrRankCv = parseRankOrInt(bsrLines[1]);
+      const bsrRankCr = parseNumber(bsrLines[2]);
+      let bsrCategory = '';
 
       const parentUnitsLines = cellLines(tds[col.parentUnits]);
+      const parentRevenueLines = cellLines(tds[col.parentRevenue]);
       const childSalesLines = cellLines(tds[col.childSales]);
+      const variationsLines = col.variations >= 0 ? cellLines(tds[col.variations]) : [];
       const priceLines = cellLines(tds[col.price]);
+      const reviewsLines = col.reviews >= 0 ? cellLines(tds[col.reviews]) : [];
+      const ratingLines = col.rating >= 0 ? cellLines(tds[col.rating]) : [];
       const fbaLines = cellLines(tds[col.fbaProfit]);
       const dateLines = cellLines(tds[col.availableDate]);
+      const sellerCountLines = col.sellers >= 0 ? cellLines(tds[col.sellers]) : [];
       const fulfillLines = cellLines(tds[col.fulfillment]);
+      const lqsLines = col.lqs >= 0 ? cellLines(tds[col.lqs]) : [];
+      const itemDimLines = col.itemDim >= 0 ? cellLines(tds[col.itemDim]) : [];
 
       const childSalesParsed = parseSalesValue(childSalesLines[0] ?? '--');
+      const childRevenue = parseNumber(childSalesLines[1]);
       const parentUnitsParsed = parseSalesValue(parentUnitsLines[0] ?? '--');
-      const price = parseNumber(priceLines[0]);
-      const fbaFee = parseNumber(fbaLines[0]);
+      const parentSalesGrowth = parseNumber(parentUnitsLines[1]);
+      const parentRevenue = parseNumber(parentRevenueLines[0]);
+      const variations = parseRankOrInt(variationsLines[0]);
 
+      const price = parseNumber(priceLines[0]);
+      const qaCount = parseRankOrInt(priceLines[1]);
+      const reviews = parseRankOrInt(reviewsLines[0]);
+      const monthlyReviews = parseRankOrInt(reviewsLines[1]);
+      const rating = parseNumber(ratingLines[0]);
+      const reviewRate = parseNumber(ratingLines[1]);
+
+      const fbaFee = parseNumber(fbaLines[0]);
       const fbaFullText = cleanText(tds[col.fbaProfit]?.textContent || '');
       const profitMatch = /(-?\d+(?:\.\d+)?)\s*%/.exec(fbaFullText);
       const profitPct = profitMatch ? Number(profitMatch[1]) : parseNumber(fbaLines[1]);
 
-      const availableDate = parseDateStr(dateLines[0] || tds[col.availableDate]?.textContent);
+      const availableDate = parseDateStr(dateLines.join('')) || parseDateStr(dateLines[0] || tds[col.availableDate]?.textContent);
+      const sellerCount = parseRankOrInt(sellerCountLines[0]);
       let fulfillment = normalizeFulfillment(fulfillLines[0]);
+      const shippingFee = parseNumber(fulfillLines[1]);
+      const lqs = parseNumber(lqsLines[0]);
+      const itemParsedDim = parseWeightAndDimensions(itemDimLines);
+
+      let colBuyboxSeller = '';
+      let colSellerNation = '';
+      if (col.buybox >= 0 && tds[col.buybox]) {
+        const bbLines = cellLines(tds[col.buybox]);
+        if (bbLines[0] && bbLines[0] !== '-' && bbLines[0] !== '--') colBuyboxSeller = bbLines[0];
+        const useEl = tds[col.buybox].querySelector('svg use');
+        if (useEl) {
+          const href = useEl.getAttribute('xlink:href') || useEl.getAttribute('href') || '';
+          const nm = /#icon-([a-z]{2})/i.exec(href);
+          if (nm) colSellerNation = normalizeNationCode(nm[1]);
+        }
+      }
 
       const nextTr = trs[i + 1];
       const hasExpanded = Boolean(nextTr && nextTr.querySelector('td.el-table__expanded-cell'));
@@ -815,32 +1194,39 @@
 
       let sizeTier = expanded.sizeTier || 'UNKNOWN';
       let sizeTierRaw = expanded.sizeTierRaw || '';
+      let pkgWeight = expanded.pkgWeight || '';
       let pkgDimensions = expanded.pkgDimensions || '';
-      if (sizeTier === 'UNKNOWN' && col.pkgDim >= 0 && tds[col.pkgDim]) {
+      if (col.pkgDim >= 0 && tds[col.pkgDim]) {
         const pkgLines = cellLines(tds[col.pkgDim]);
-        for (const line of pkgLines) {
-          const detected = normalizeSizeTier(line);
-          if (detected !== 'UNKNOWN') {
-            sizeTier = detected;
-            if (!sizeTierRaw) sizeTierRaw = line;
-            break;
+        const pkgParsed = parseWeightAndDimensions(pkgLines);
+        if (!pkgWeight && pkgParsed.weight) pkgWeight = pkgParsed.weight;
+        if (!pkgDimensions && pkgParsed.dimensions) pkgDimensions = pkgParsed.dimensions;
+        if (sizeTier === 'UNKNOWN') {
+          for (const line of pkgLines) {
+            const detected = normalizeSizeTier(line);
+            if (detected !== 'UNKNOWN') {
+              sizeTier = detected;
+              if (!sizeTierRaw) sizeTierRaw = line;
+              break;
+            }
           }
-        }
-        if (!pkgDimensions) {
-          const dimLine = pkgLines.find(l => /\d+\s*x\s*\d+/i.test(l));
-          if (dimLine) pkgDimensions = dimLine;
         }
       }
 
       if (fulfillment === 'UNKNOWN' && expanded.fulfillmentHint) {
         fulfillment = expanded.fulfillmentHint;
       }
+      if (!bsrCategory && expanded.categoryPathEn) {
+        bsrCategory = cleanText(expanded.categoryPathEn.split(':')[0]);
+      }
 
+      const finalBuybox = colBuyboxSeller || expanded.buyboxSeller || '';
+      const finalNation = colSellerNation || expanded.sellerNation || '';
       const sellerGroup = normalizeSellerGroup({
         fulfillment,
         sellerType: expanded.sellerType,
-        buyboxSeller: expanded.buyboxSeller,
-        sellerNation: expanded.sellerNation
+        buyboxSeller: finalBuybox,
+        sellerNation: finalNation
       });
 
       rows.push({
@@ -848,25 +1234,79 @@
         parent: parent || asin,
         title,
         brand,
+        sku: '',
+        imageUrl,
+        bigImageUrl: '',
+        hasAPlus,
+        hasVideo: null,
+        badges,
+        bsrRank,
+        bsrCategory,
+        bsrRankCv,
+        bsrRankCr,
+        subBsrRank: expanded.subBsrRank ?? null,
+        subBsrCategory: expanded.subBsrCategory || '',
         childSales: childSalesParsed.value,
         childSalesKnown: childSalesParsed.known,
         childSalesUnbadged: childSalesParsed.isUnbadged,
         childSalesRaw: childSalesParsed.raw,
+        childRevenue,
         parentUnits: parentUnitsParsed.value,
         parentUnitsKnown: parentUnitsParsed.known,
+        parentSalesGrowth,
+        parentSalesGrowthYoy: null,
+        parentRevenue,
+        parentAmountGrowth: null,
+        averagePrice: null,
+        variations,
+        parentSalesTrend: {},
+        childSalesTrend: {},
         price,
+        primeExclusivePrice: null,
+        coupon: '',
+        qaCount,
+        reviews,
+        monthlyReviews,
+        reviewsDelta: null,
+        rating,
+        reviewRate,
         fbaFee,
         profitPct: Number.isFinite(profitPct) ? profitPct : null,
         availableDate,
+        availableDays: null,
+        firstReviewDate: null,
+        sellerCount,
         fulfillment,
-        buyboxSeller: expanded.buyboxSeller || '',
+        shippingFee,
+        sellerId: '',
+        buyboxSeller: finalBuybox,
         sellerType: expanded.sellerType || '',
         sellerNation: sellerGroup.nation,
         sellerGroupKey: sellerGroup.key,
         sellerGroupLabel: sellerGroup.label,
+        sellerBusinessName: '',
+        sellerBusinessAddress: '',
+        sellerRating: null,
+        sellerPositiveRate: null,
+        sellerReviewCount: null,
+        sellerProductCount: null,
+        lqs,
+        itemWeight: itemParsedDim.weight,
+        itemWeightMetric: '',
+        itemDimensions: itemParsedDim.dimensions,
+        itemDimensionsMetric: '',
+        pkgWeight,
+        pkgWeightMetric: '',
         sizeTier,
         sizeTierRaw,
         pkgDimensions,
+        pkgDimensionsMetric: '',
+        pkgVolumeWeight: null,
+        nodeIdPath: '',
+        categoryPathEn: expanded.categoryPathEn || '',
+        categoryPathZh: expanded.categoryPathZh || '',
+        overviews: '',
+        rawApi: null,
         source: 'dom'
       });
     }
@@ -886,28 +1326,54 @@
         if (!combined.parent && dom.parent) combined.parent = dom.parent;
         if (!combined.title && dom.title) combined.title = dom.title;
         if (!combined.brand && dom.brand) combined.brand = dom.brand;
+        if (!combined.imageUrl && dom.imageUrl) combined.imageUrl = dom.imageUrl;
+        if ((combined.hasAPlus === null || combined.hasAPlus === undefined) && dom.hasAPlus !== null && dom.hasAPlus !== undefined) combined.hasAPlus = dom.hasAPlus;
+        if (!combined.badges && dom.badges) combined.badges = dom.badges;
+        if ((combined.bsrRank === null || combined.bsrRank === undefined) && dom.bsrRank !== null && dom.bsrRank !== undefined) combined.bsrRank = dom.bsrRank;
+        if (!combined.bsrCategory && dom.bsrCategory) combined.bsrCategory = dom.bsrCategory;
+        if ((combined.bsrRankCv === null || combined.bsrRankCv === undefined) && dom.bsrRankCv !== null && dom.bsrRankCv !== undefined) combined.bsrRankCv = dom.bsrRankCv;
+        if ((combined.bsrRankCr === null || combined.bsrRankCr === undefined) && dom.bsrRankCr !== null && dom.bsrRankCr !== undefined) combined.bsrRankCr = dom.bsrRankCr;
+        if ((combined.subBsrRank === null || combined.subBsrRank === undefined) && dom.subBsrRank !== null && dom.subBsrRank !== undefined) combined.subBsrRank = dom.subBsrRank;
+        if (!combined.subBsrCategory && dom.subBsrCategory) combined.subBsrCategory = dom.subBsrCategory;
         if (!combined.childSalesKnown && dom.childSalesKnown) {
           combined.childSales = dom.childSales;
           combined.childSalesKnown = dom.childSalesKnown;
           combined.childSalesUnbadged = dom.childSalesUnbadged;
           combined.childSalesRaw = dom.childSalesRaw;
         }
+        if ((combined.childRevenue === null || combined.childRevenue === undefined) && dom.childRevenue !== null && dom.childRevenue !== undefined) combined.childRevenue = dom.childRevenue;
         if (!combined.parentUnitsKnown && dom.parentUnitsKnown) {
           combined.parentUnits = dom.parentUnits;
           combined.parentUnitsKnown = dom.parentUnitsKnown;
         }
+        if ((combined.parentSalesGrowth === null || combined.parentSalesGrowth === undefined) && dom.parentSalesGrowth !== null && dom.parentSalesGrowth !== undefined) combined.parentSalesGrowth = dom.parentSalesGrowth;
+        if ((combined.parentRevenue === null || combined.parentRevenue === undefined) && dom.parentRevenue !== null && dom.parentRevenue !== undefined) combined.parentRevenue = dom.parentRevenue;
+        if ((combined.variations === null || combined.variations === undefined) && dom.variations !== null && dom.variations !== undefined) combined.variations = dom.variations;
         if (combined.price === null && dom.price !== null) combined.price = dom.price;
+        if ((combined.qaCount === null || combined.qaCount === undefined) && dom.qaCount !== null && dom.qaCount !== undefined) combined.qaCount = dom.qaCount;
+        if ((combined.reviews === null || combined.reviews === undefined) && dom.reviews !== null && dom.reviews !== undefined) combined.reviews = dom.reviews;
+        if ((combined.monthlyReviews === null || combined.monthlyReviews === undefined) && dom.monthlyReviews !== null && dom.monthlyReviews !== undefined) combined.monthlyReviews = dom.monthlyReviews;
+        if ((combined.rating === null || combined.rating === undefined) && dom.rating !== null && dom.rating !== undefined) combined.rating = dom.rating;
+        if ((combined.reviewRate === null || combined.reviewRate === undefined) && dom.reviewRate !== null && dom.reviewRate !== undefined) combined.reviewRate = dom.reviewRate;
         if (combined.fbaFee === null && dom.fbaFee !== null) combined.fbaFee = dom.fbaFee;
         if (combined.profitPct === null && dom.profitPct !== null) combined.profitPct = dom.profitPct;
         if (!combined.availableDate && dom.availableDate) combined.availableDate = dom.availableDate;
+        if ((combined.sellerCount === null || combined.sellerCount === undefined) && dom.sellerCount !== null && dom.sellerCount !== undefined) combined.sellerCount = dom.sellerCount;
         if (combined.fulfillment === 'UNKNOWN' && dom.fulfillment !== 'UNKNOWN') combined.fulfillment = dom.fulfillment;
+        if ((combined.shippingFee === null || combined.shippingFee === undefined) && dom.shippingFee !== null && dom.shippingFee !== undefined) combined.shippingFee = dom.shippingFee;
         if (!combined.buyboxSeller && dom.buyboxSeller) combined.buyboxSeller = dom.buyboxSeller;
         if (!combined.sellerNation && dom.sellerNation) combined.sellerNation = dom.sellerNation;
+        if ((combined.lqs === null || combined.lqs === undefined) && dom.lqs !== null && dom.lqs !== undefined) combined.lqs = dom.lqs;
+        if (!combined.itemWeight && dom.itemWeight) combined.itemWeight = dom.itemWeight;
+        if (!combined.itemDimensions && dom.itemDimensions) combined.itemDimensions = dom.itemDimensions;
+        if (!combined.pkgWeight && dom.pkgWeight) combined.pkgWeight = dom.pkgWeight;
         if (combined.sizeTier === 'UNKNOWN' && dom.sizeTier !== 'UNKNOWN') {
           combined.sizeTier = dom.sizeTier;
           combined.sizeTierRaw = dom.sizeTierRaw;
         }
         if (!combined.pkgDimensions && dom.pkgDimensions) combined.pkgDimensions = dom.pkgDimensions;
+        if (!combined.categoryPathEn && dom.categoryPathEn) combined.categoryPathEn = dom.categoryPathEn;
+        if (!combined.categoryPathZh && dom.categoryPathZh) combined.categoryPathZh = dom.categoryPathZh;
 
         const sg = normalizeSellerGroup({
           fulfillment: combined.fulfillment,
@@ -2820,9 +3286,15 @@
   // ==================== Exports (CSV / JSON / HTML / Markdown) ====================
 
   const ASIN_EXPORT_HEADERS = [
-    '抓取页码', 'ASIN', '父ASIN', '品牌', '标题', '子体销量', '子体销量原始值', '是否无标(--)',
-    '父体销量', '售价($)', 'FBA费用($)', '毛利率(%)', '上架时间',
-    '配送方式', '卖家分组', '卖家归属国', 'BuyBox卖家', '包装尺寸分段', '包装尺寸', '数据来源'
+    '抓取页码', 'ASIN', '父ASIN', '品牌', '标题', '变体属性(SKU)', 'A+', '含视频', '徽章', '主图链接', '高清图链接',
+    '大类BSR', '大类名称', 'BSR近7天变化', 'BSR近7天变化率(%)', '小类BSR', '小类名称',
+    '子体销量', '是否无标(--)', '子体销售额($)',
+    '父体销量', '父体销量环比增长率(%)', '父体销量同比增长率(%)', '父体销售额($)', '父体销售额增长率(%)', '均价($)', '变体数',
+    '售价($)', 'Prime专享价($)', '优惠券', 'Q&A数', '评分数', '月新增评分数', '评分', '留评率(%)', '首个评论日期',
+    'FBA费用($)', '毛利率(%)', '上架时间', '上架天数', '卖家数',
+    '配送方式', '买家运费($)', 'BuyBox卖家', '卖家ID', '卖家分组', '卖家归属国', '卖家企业名称', '卖家地址', '卖家评分', '卖家好评率(%)', '卖家评分数', '卖家商品数', 'LQS',
+    '商品重量', '商品重量(公制)', '商品尺寸', '商品尺寸(公制)', '包装重量', '包装重量(公制)', '包装尺寸', '包装尺寸(公制)', '包装体积重', '包装尺寸分段',
+    '节点ID路径', '英文类目路径', '中文类目路径', '产品参数概览', '数据来源'
   ];
 
   function formatAsinExportRecord(x) {
@@ -2832,31 +3304,101 @@
       父ASIN: x.parent || '',
       品牌: x.brand || '',
       标题: x.title || '',
-      子体销量: x.childSales ?? 0,
-      子体销量原始值: x.childSalesRaw || '',
+      '变体属性(SKU)': x.sku || '',
+      'A+': x.hasAPlus === true ? '是' : x.hasAPlus === false ? '否' : '',
+      含视频: x.hasVideo === true ? '是' : x.hasVideo === false ? '否' : '',
+      徽章: x.badges || '',
+      主图链接: x.imageUrl || '',
+      高清图链接: x.bigImageUrl || '',
+      大类BSR: x.bsrRank ?? null,
+      大类名称: x.bsrCategory || '',
+      BSR近7天变化: x.bsrRankCv ?? null,
+      'BSR近7天变化率(%)': x.bsrRankCr ?? null,
+      小类BSR: x.subBsrRank ?? null,
+      小类名称: x.subBsrCategory || '',
+      子体销量: x.childSalesUnbadged ? null : (x.childSales ?? 0),
       '是否无标(--)': x.childSalesUnbadged ? '是' : '否',
+      '子体销售额($)': x.childRevenue ?? null,
       父体销量: x.parentUnitsKnown ? x.parentUnits : null,
+      '父体销量环比增长率(%)': x.parentSalesGrowth ?? null,
+      '父体销量同比增长率(%)': x.parentSalesGrowthYoy ?? null,
+      '父体销售额($)': x.parentRevenue ?? null,
+      '父体销售额增长率(%)': x.parentAmountGrowth ?? null,
+      '均价($)': x.averagePrice ?? null,
+      变体数: x.variations ?? null,
       '售价($)': x.price ?? null,
+      'Prime专享价($)': x.primeExclusivePrice ?? null,
+      优惠券: x.coupon || '',
+      'Q&A数': x.qaCount ?? null,
+      评分数: x.reviews ?? null,
+      月新增评分数: x.monthlyReviews ?? null,
+      评分: x.rating ?? null,
+      '留评率(%)': x.reviewRate ?? null,
+      首个评论日期: x.firstReviewDate || '',
       'FBA费用($)': x.fbaFee ?? null,
       '毛利率(%)': x.profitPct ?? null,
       上架时间: x.availableDate || '',
+      上架天数: x.availableDays ?? null,
+      卖家数: x.sellerCount ?? null,
       配送方式: x.fulfillment || '',
+      '买家运费($)': x.shippingFee ?? null,
+      BuyBox卖家: x.buyboxSeller || '',
+      卖家ID: x.sellerId || '',
       卖家分组: x.sellerGroupLabel || '',
       卖家归属国: x.sellerNation || '',
-      BuyBox卖家: x.buyboxSeller || '',
-      包装尺寸分段: sizeTierLabel(x.sizeTier),
+      卖家企业名称: x.sellerBusinessName || '',
+      卖家地址: x.sellerBusinessAddress || '',
+      卖家评分: x.sellerRating ?? null,
+      '卖家好评率(%)': x.sellerPositiveRate ?? null,
+      卖家评分数: x.sellerReviewCount ?? null,
+      卖家商品数: x.sellerProductCount ?? null,
+      LQS: x.lqs ?? null,
+      商品重量: x.itemWeight || '',
+      '商品重量(公制)': x.itemWeightMetric || '',
+      商品尺寸: x.itemDimensions || '',
+      '商品尺寸(公制)': x.itemDimensionsMetric || '',
+      包装重量: x.pkgWeight || '',
+      '包装重量(公制)': x.pkgWeightMetric || '',
       包装尺寸: x.pkgDimensions || '',
+      '包装尺寸(公制)': x.pkgDimensionsMetric || '',
+      包装体积重: x.pkgVolumeWeight ?? null,
+      包装尺寸分段: sizeTierLabel(x.sizeTier),
+      节点ID路径: x.nodeIdPath || '',
+      英文类目路径: x.categoryPathEn || '',
+      中文类目路径: x.categoryPathZh || '',
+      产品参数概览: x.overviews || '',
       数据来源: x.source || ''
     };
   }
 
   function buildAsinCsvContent(items) {
-    const rows = (items || []).map(x => {
+    const list = items || [];
+    const parentMonths = new Set();
+    const childMonths = new Set();
+    for (const x of list) {
+      if (x.parentSalesTrend && typeof x.parentSalesTrend === 'object') {
+        for (const m of Object.keys(x.parentSalesTrend)) parentMonths.add(m);
+      }
+      if (x.childSalesTrend && typeof x.childSalesTrend === 'object') {
+        for (const m of Object.keys(x.childSalesTrend)) childMonths.add(m);
+      }
+    }
+    const sortedParentMonths = [...parentMonths].sort();
+    const sortedChildMonths = [...childMonths].sort();
+    const headers = [
+      ...ASIN_EXPORT_HEADERS,
+      ...sortedParentMonths.map(m => `父体销量_${m}`),
+      ...sortedChildMonths.map(m => `子体销量_${m}`)
+    ];
+    const rows = list.map(x => {
       const rec = formatAsinExportRecord(x);
-      return ASIN_EXPORT_HEADERS.map(h => (rec[h] === null || rec[h] === undefined ? '' : rec[h]));
+      const baseCells = ASIN_EXPORT_HEADERS.map(h => (rec[h] === null || rec[h] === undefined ? '' : rec[h]));
+      const pTrendCells = sortedParentMonths.map(m => (x.parentSalesTrend && x.parentSalesTrend[m] !== undefined ? x.parentSalesTrend[m] : ''));
+      const cTrendCells = sortedChildMonths.map(m => (x.childSalesTrend && x.childSalesTrend[m] !== undefined ? x.childSalesTrend[m] : ''));
+      return [...baseCells, ...pTrendCells, ...cTrendCells];
     });
     return '\uFEFF' + [
-      ASIN_EXPORT_HEADERS.map(csvSafeCell).join(','),
+      headers.map(csvSafeCell).join(','),
       ...rows.map(r => r.map(csvSafeCell).join(','))
     ].join('\r\n');
   }
@@ -2920,6 +3462,7 @@
     let activeNewMonths = [1, 3, 6, 12].includes(Number(data.newMonths)) ? Number(data.newMonths) : 6;
     let activeRefMode = data.refDateMode === 'today' ? 'today' : 'month';
     let asinMode = 'all'; // 'all' | 'top20'
+    let asinColMode = 'core'; // 'core' | 'full'
     let asinQuery = '';
     let asinFulfill = 'ALL';
     let asinSizeTier = 'ALL';
@@ -2989,7 +3532,12 @@
         exportContext: ctx,
         sourceUrl: data.sourceUrl,
         totalCount: allItems.length,
-        items: allItems.map(formatAsinExportRecord)
+        items: allItems.map(x => ({
+          ...formatAsinExportRecord(x),
+          父体月度销量趋势: x.parentSalesTrend || {},
+          子体月度销量趋势: x.childSalesTrend || {},
+          rawApi: x.rawApi ?? null
+        }))
       };
       saveReportBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }), filename);
       showToast(`已导出全部 ${allItems.length} 条格式化 ASIN JSON：${filename}`);
@@ -3049,6 +3597,14 @@
           list.sort((x, y) => (y.childSales - x.childSales) || (y.parentUnits - x.parentUnits));
         } else if (asinSort === 'parent_desc') {
           list.sort((x, y) => (y.parentUnits - x.parentUnits) || (y.childSales - x.childSales));
+        } else if (asinSort === 'bsr_asc') {
+          list.sort((x, y) => (Number.isFinite(x.bsrRank) ? x.bsrRank : 1e12) - (Number.isFinite(y.bsrRank) ? y.bsrRank : 1e12));
+        } else if (asinSort === 'reviews_desc') {
+          list.sort((x, y) => (Number.isFinite(y.reviews) ? y.reviews : -1) - (Number.isFinite(x.reviews) ? x.reviews : -1));
+        } else if (asinSort === 'rating_desc') {
+          list.sort((x, y) => (Number.isFinite(y.rating) ? y.rating : -1) - (Number.isFinite(x.rating) ? x.rating : -1));
+        } else if (asinSort === 'lqs_desc') {
+          list.sort((x, y) => (Number.isFinite(y.lqs) ? y.lqs : -1) - (Number.isFinite(x.lqs) ? x.lqs : -1));
         } else if (asinSort === 'price_desc') {
           list.sort((x, y) => (Number.isFinite(y.price) ? y.price : -1) - (Number.isFinite(x.price) ? x.price : -1));
         } else if (asinSort === 'price_asc') {
@@ -3074,12 +3630,15 @@
       const startIdx = (asinPage - 1) * effSize;
       const visible = filtered.slice(startIdx, startIdx + effSize);
       const isFiltered = asinMode === 'all' && totalMatched !== allItems.length;
+      const isFullCol = asinColMode === 'full';
+      const fmtIntOpt = v => (Number.isFinite(v) ? fmtInt(v) : '--');
+      const fmtRateOpt = v => (Number.isFinite(v) ? Number(v).toFixed(1) : '--');
 
       container.innerHTML = `
         <div class="sec-head">
           <div>
             <h3>7. ASIN 明细与全量数据导出</h3>
-            <span class="sec-note">共抓取 ${fmtInt(allItems.length)} 个去重 ASIN｜当前显示 ${visible.length} 条（匹配 ${fmtInt(totalMatched)} 条）</span>
+            <span class="sec-note">共抓取 ${fmtInt(allItems.length)} 个去重 ASIN｜当前显示 ${visible.length} 条（匹配 ${fmtInt(totalMatched)} 条）｜导出含全部 ${ASIN_EXPORT_HEADERS.length} 个基础字段 + 独立月度销量趋势列</span>
           </div>
           <div class="asin-export-bar">
             <button id="rep-asin-export-csv" class="primary" type="button">导出全部 ASIN (CSV · ${allItems.length}条)</button>
@@ -3091,6 +3650,10 @@
           <div class="pill-group" id="rep-asin-mode-pills">
             <button type="button" data-mode="all" class="${asinMode === 'all' ? 'active' : ''}">全部 ASIN (${allItems.length})</button>
             <button type="button" data-mode="top20" class="${asinMode === 'top20' ? 'active' : ''}">Top 20 热销</button>
+          </div>
+          <div class="pill-group" id="rep-asin-col-pills">
+            <button type="button" data-col="core" class="${!isFullCol ? 'active' : ''}">精简列</button>
+            <button type="button" data-col="full" class="${isFullCol ? 'active' : ''}">完整列 (全部字段)</button>
           </div>
           <input id="rep-asin-search" type="search" placeholder="搜索 ASIN / 父ASIN / 品牌 / 标题 / BuyBox卖家..." value="${escHtml(asinQuery)}" ${asinMode === 'top20' ? 'disabled' : ''}>
           <select id="rep-asin-fulfill" ${asinMode === 'top20' ? 'disabled' : ''}>
@@ -3118,6 +3681,10 @@
             <option value="sales_desc">子体销量降序</option>
             <option value="order_asc">默认抓取顺序</option>
             <option value="parent_desc">父体销量降序</option>
+            <option value="bsr_asc">大类BSR升序</option>
+            <option value="reviews_desc">评分数降序</option>
+            <option value="rating_desc">评分降序</option>
+            <option value="lqs_desc">LQS降序</option>
             <option value="price_desc">售价降序</option>
             <option value="price_asc">售价升序</option>
             <option value="margin_desc">毛利率降序</option>
@@ -3139,15 +3706,22 @@
                 <th>ASIN</th>
                 <th>父ASIN</th>
                 <th>品牌 / 标题</th>
+                ${isFullCol ? '<th>A+ / 含视频 / 徽章</th><th class="num">大类BSR</th><th>大类名称</th><th class="num">BSR7日变化</th><th class="num">小类BSR</th>' : ''}
                 <th class="num">子体销量</th>
+                ${isFullCol ? '<th class="num">子体销售额</th>' : ''}
                 <th class="num">父体销量</th>
+                ${isFullCol ? '<th class="num">父体环比</th><th class="num">父体同比</th><th class="num">父体销售额</th><th class="num">变体数</th>' : ''}
                 <th class="num">售价</th>
+                ${isFullCol ? '<th class="num">Q&A</th><th class="num">评分数</th><th class="num">月新增</th><th class="num">评分</th><th class="num">留评率</th>' : ''}
                 <th class="num">FBA费</th>
                 <th class="num">毛利率</th>
                 <th>上架时间</th>
+                ${isFullCol ? '<th class="num">卖家数</th>' : ''}
                 <th>配送 / 卖家</th>
+                ${isFullCol ? '<th>卖家企业</th><th class="num">买家运费</th><th class="num">LQS</th><th>商品重量</th><th>商品尺寸</th><th>包装重量</th>' : ''}
                 <th>包装尺寸分段</th>
                 <th>包装尺寸</th>
+                ${isFullCol ? '<th>英文类目路径</th><th>中文类目路径</th>' : ''}
               </tr>
             </thead>
             <tbody>
@@ -3158,17 +3732,51 @@
                   <td><a class="asin-link" href="https://${escHtml(amazonDomain)}/dp/${escHtml(x.asin)}" target="_blank" rel="noopener">${escHtml(x.asin)}</a></td>
                   <td class="mono-cell">${escHtml(x.parent || '--')}</td>
                   <td class="title-cell" title="${escHtml(x.title)}"><span class="brand-tag">${escHtml(x.brand || '-')}</span> ${escHtml(x.title)}</td>
-                  <td class="num strong-num">${fmtInt(x.childSales)} <span class="muted-cell">(${escHtml(x.childSalesRaw)})</span></td>
+                  ${isFullCol ? `
+                    <td>${x.hasAPlus ? '<span class="brand-tag">A+</span>' : ''}${x.hasVideo ? '<span class="brand-tag">视频</span>' : ''}${escHtml(x.badges || (!x.hasAPlus && !x.hasVideo ? '--' : ''))}</td>
+                    <td class="num">${fmtIntOpt(x.bsrRank)}</td>
+                    <td>${escHtml(x.bsrCategory || '--')}</td>
+                    <td class="num">${fmtIntOpt(x.bsrRankCv)}</td>
+                    <td class="num" title="${escHtml(x.subBsrCategory || '')}">${fmtIntOpt(x.subBsrRank)}</td>
+                  ` : ''}
+                  <td class="num strong-num">${x.childSalesUnbadged ? '--' : fmtInt(x.childSales)}</td>
+                  ${isFullCol ? `<td class="num">${fmtMoney(x.childRevenue)}</td>` : ''}
                   <td class="num">${x.parentUnitsKnown ? fmtInt(x.parentUnits) : '--'}</td>
+                  ${isFullCol ? `
+                    <td class="num">${fmtPct(x.parentSalesGrowth, 1)}</td>
+                    <td class="num">${fmtPct(x.parentSalesGrowthYoy, 1)}</td>
+                    <td class="num">${fmtMoney(x.parentRevenue)}</td>
+                    <td class="num">${fmtIntOpt(x.variations)}</td>
+                  ` : ''}
                   <td class="num">${fmtMoney(x.price)}</td>
+                  ${isFullCol ? `
+                    <td class="num">${fmtIntOpt(x.qaCount)}</td>
+                    <td class="num">${fmtIntOpt(x.reviews)}</td>
+                    <td class="num">${fmtIntOpt(x.monthlyReviews)}</td>
+                    <td class="num">${fmtRateOpt(x.rating)}</td>
+                    <td class="num">${fmtPct(x.reviewRate, 1)}</td>
+                  ` : ''}
                   <td class="num">${fmtMoney(x.fbaFee)}</td>
                   <td class="num">${fmtPct(x.profitPct, 1)}</td>
                   <td>${escHtml(x.availableDate || '--')}</td>
-                  <td>${escHtml(x.fulfillment)} / ${escHtml(x.sellerNation || x.sellerGroupLabel)}</td>
+                  ${isFullCol ? `<td class="num">${fmtIntOpt(x.sellerCount)}</td>` : ''}
+                  <td>${escHtml(x.fulfillment)} / ${escHtml(x.buyboxSeller || x.sellerNation || x.sellerGroupLabel)}</td>
+                  ${isFullCol ? `
+                    <td class="title-cell" title="${escHtml(x.sellerBusinessName || '')}">${escHtml(x.sellerBusinessName || '--')}</td>
+                    <td class="num">${fmtMoney(x.shippingFee)}</td>
+                    <td class="num">${fmtRateOpt(x.lqs)}</td>
+                    <td>${escHtml(x.itemWeight || '--')}</td>
+                    <td class="muted-cell">${escHtml(x.itemDimensions || '--')}</td>
+                    <td>${escHtml(x.pkgWeight || '--')}</td>
+                  ` : ''}
                   <td>${escHtml(sizeTierLabel(x.sizeTier))}</td>
                   <td class="muted-cell">${escHtml(x.pkgDimensions || '--')}</td>
+                  ${isFullCol ? `
+                    <td class="title-cell" title="${escHtml(x.categoryPathEn || '')}">${escHtml(x.categoryPathEn || '--')}</td>
+                    <td class="title-cell" title="${escHtml(x.categoryPathZh || '')}">${escHtml(x.categoryPathZh || '--')}</td>
+                  ` : ''}
                 </tr>
-              `).join('') : '<tr><td colspan="14" class="empty-row">没有匹配当前筛选条件的 ASIN 记录（点击右上角仍可导出全部抓取数据）</td></tr>'}
+              `).join('') : `<tr><td colspan="${isFullCol ? 37 : 14}" class="empty-row">没有匹配当前筛选条件的 ASIN 记录（点击右上角仍可导出全部抓取数据）</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -3203,6 +3811,12 @@
         if (!btn) return;
         asinMode = btn.dataset.mode === 'top20' ? 'top20' : 'all';
         asinPage = 1;
+        renderAsinSection(a);
+      };
+      document.getElementById('rep-asin-col-pills').onclick = (e) => {
+        const btn = e.target.closest('button[data-col]');
+        if (!btn) return;
+        asinColMode = btn.dataset.col === 'full' ? 'full' : 'core';
         renderAsinSection(a);
       };
 
@@ -3845,7 +4459,7 @@ ${runtimeScript}
                     <td>${idx + 1}</td>
                     <td><a class="asin-link" href="https://www.amazon.com/dp/${escHtml(x.asin)}" target="_blank" rel="noopener">${escHtml(x.asin)}</a></td>
                     <td class="title-cell" title="${escHtml(x.title)}"><span class="brand-tag">${escHtml(x.brand || '-')}</span> ${escHtml(x.title)}</td>
-                    <td class="num strong-num">${fmtInt(x.childSales)} <span class="muted-cell">(${escHtml(x.childSalesRaw)})</span></td>
+                    <td class="num strong-num">${x.childSalesUnbadged ? '--' : fmtInt(x.childSales)}</td>
                     <td class="num">${x.parentUnitsKnown ? fmtInt(x.parentUnits) : '--'}</td>
                     <td class="num">${fmtMoney(x.price)}</td>
                     <td class="num">${fmtPct(x.profitPct, 0)}</td>
