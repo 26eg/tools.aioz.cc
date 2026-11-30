@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-25T16:28:39.158Z",
+  "generatedAt": "2026-11-30T06:51:15.416Z",
   "scripts": [
     {
       "id": "amazon-category-insights-json-capture",
@@ -18,7 +18,7 @@
       "name": "Amazon 类目节点映射采集器",
       "version": "1.2.1",
       "description": "通过 getFilters 递归采集站点/类别/商品类型/关键词节点映射；IndexedDB 断点续采、三级循环、异常报告、CSV/XLSX/JSON 导出。",
-      "updated": "2026-11-02",
+      "updated": "2026-11-25",
       "file": "amazon-category-node-mapper/amazon-category-node-mapper.user.js",
       "match": [
         "https://sellercentral.amazon.com/selection/category-insights*",
@@ -30,7 +30,7 @@
       "name": "Amazon Sign-in Blocker",
       "version": "1.1.0",
       "description": "拦截亚马逊登录页面：检测到登录相关页面时立即停止加载并显示提示。",
-      "updated": "2026-07-19",
+      "updated": "2026-11-25",
       "file": "amazon-signin-blocker/amazon-signin-blocker.user.js",
       "match": [
         "*://*.amazon.com/*",
@@ -62,11 +62,22 @@
       "name": "产品信息采集",
       "version": "1.2.2",
       "description": "采集受支持产品页面的 5 类信息，在新标签页展示并支持一键复制",
-      "updated": "2026-07-22",
+      "updated": "2026-11-25",
       "file": "gas-spring-scraper/gas-spring-scraper.user.js",
       "match": [
         "https://www.liftsupportsdepot.com/*",
         "https://webcache.yiparts.com/*"
+      ]
+    },
+    {
+      "id": "sellersprite-competitor-lookup-analyzer",
+      "name": "卖家精灵查竞品多维分析采集器",
+      "version": "1.3.0",
+      "description": "在卖家精灵查竞品页提供Apple浅色风格可拖动/可最小化浮窗：页面打开即主动监听返回；支持站点/月份/纯数字节点ID/分页器/排序自动执行并翻页抓取；开始前提示拖出为独立窗口；宽屏弹窗呈现多维销量贡献，支持导出交互式单HTML报告及全量ASIN格式化数据。",
+      "updated": "2026-11-29",
+      "file": "sellersprite-competitor-lookup-analyzer/sellersprite-competitor-lookup-analyzer.user.js",
+      "match": [
+        "https://www.sellersprite.com/v3/competitor-lookup*"
       ]
     }
   ]

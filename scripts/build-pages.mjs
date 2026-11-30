@@ -18,6 +18,7 @@ const assets = [
   'tampermonkey-scripts/amazon-category-node-mapper/LICENSE-SheetJS.txt',
   'tampermonkey-scripts/amazon-signin-blocker/amazon-signin-blocker.user.js',
   'tampermonkey-scripts/gas-spring-scraper/gas-spring-scraper.user.js',
+  'tampermonkey-scripts/sellersprite-competitor-lookup-analyzer/sellersprite-competitor-lookup-analyzer.user.js',
   'xlsx-desensitizer/index.html', 'xlsx-desensitizer/style.css',
   'xlsx-desensitizer/dist/app.js', 'xlsx-desensitizer/dist/worker.js',
   'xlsx-desensitizer/dist/THIRD-PARTY-LICENSES.txt',

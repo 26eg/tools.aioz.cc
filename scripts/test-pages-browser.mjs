@@ -36,7 +36,7 @@ try {
   await page.goto(base + '/tampermonkey-scripts/');
   const install = page.getByRole('link', { name: '安装脚本' });
   await install.last().waitFor();
-  assert.equal(await install.count(), 4);
+  assert.equal(await install.count(), 5);
   for (const href of await install.evaluateAll((items) => items.map((item) => item.href))) {
     const response = await page.request.get(href);
     assert.equal(response.status(), 200);
@@ -46,6 +46,10 @@ try {
     if (/amazon-signin-blocker|gas-spring-scraper/.test(href)) {
       assert.match(script, /@license\s+AGPL-3\.0-only/);
       assert.match(script, /GNU AFFERO GENERAL PUBLIC LICENSE/);
+    }
+    if (/sellersprite-competitor-lookup-analyzer/.test(href)) {
+      assert.match(script, /Copyright \(c\) 2026 26eg\. All rights reserved\./);
+      assert.doesNotMatch(script, /@license\s+AGPL-3\.0-only/);
     }
 
   }
