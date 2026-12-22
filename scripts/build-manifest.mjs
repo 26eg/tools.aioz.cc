@@ -107,13 +107,14 @@ const pagesOutput = process.argv[3];
 const isPagesCi = process.env.CF_PAGES === '1';
 const isWorkersCi = process.env.WORKERS_CI === '1';
 if (pagesOutput || ((isPagesCi || isWorkersCi) && !process.argv[2])) {
-  const revision = isPagesCi
-    ? process.env.CF_PAGES_COMMIT_SHA
-    : isWorkersCi
-      ? process.env.WORKERS_CI_COMMIT_SHA
-      : undefined;
-  if ((isPagesCi || isWorkersCi) && (!revision || revision !== git(['rev-parse', 'HEAD']))) {
+  const headSha = hasHistory ? git(['rev-parse', 'HEAD']) : undefined;
+  const ciSha = process.env.WORKERS_CI_COMMIT_SHA || process.env.CF_PAGES_COMMIT_SHA || undefined;
+  if ((isPagesCi || isWorkersCi) && ciSha && ciSha !== headSha) {
     throw new Error('Cloudflare CI commit does not match the checked-out source.');
+  }
+  const revision = ciSha ?? ((isPagesCi || isWorkersCi) ? headSha : undefined);
+  if ((isPagesCi || isWorkersCi) && !revision) {
+    throw new Error('Cloudflare CI commit SHA is missing.');
   }
   const { prepareLicenseAssets } = await import('./prepare-license-assets.mjs');
   prepareLicenseAssets(pagesOutput ?? root, revision);
