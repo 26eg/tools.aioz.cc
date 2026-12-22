@@ -38,7 +38,7 @@ export function ensureGiftBoxImage(onReady?: () => void): HTMLImageElement | nul
   if (!giftLoadStarted && typeof Image !== 'undefined') {
     giftLoadStarted = true;
     const img = new Image();
-    img.src = './assets/gift-box.png';
+    img.src = './assets/gift-box.webp';
     const notify = () => {
       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
         cachedGiftImg = img;

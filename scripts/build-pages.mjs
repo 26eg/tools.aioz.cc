@@ -28,8 +28,8 @@ const assets = [
   'xlsx-workbook-merger/vendor/THIRD-PARTY-EXCELJS.txt',
   'lottery-tool/index.html', 'lottery-tool/styles.css',
   'lottery-tool/dist/app.js', 'lottery-tool/dist/vendor-compat.js',
-  'lottery-tool/assets/machine.png', 'lottery-tool/assets/gift-box.png',
-  'lottery-tool/assets/fonts/ChillRoundFRegular.otf', 'lottery-tool/assets/fonts/ChillRoundFBold.otf',
+  'lottery-tool/assets/machine.webp', 'lottery-tool/assets/gift-box.webp',
+  'lottery-tool/assets/fonts/ChillRoundFRegular.woff2', 'lottery-tool/assets/fonts/ChillRoundFBold.woff2',
   'lottery-tool/vendor/LICENSE.qrcode-generator.txt', 'lottery-tool/vendor/LICENSE.font-ofl.txt',
 ];
 const manifest = 'tampermonkey-scripts/manifest.json';

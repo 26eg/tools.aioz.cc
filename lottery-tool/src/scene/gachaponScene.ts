@@ -134,7 +134,7 @@ export class GachaponScene implements LotteryPlayAdapter {
     img.onerror = () => {
       this.machineImgReady = false;
     };
-    img.src = './assets/machine.png';
+    img.src = './assets/machine.webp';
   }
 
   mount(container: HTMLElement): void {

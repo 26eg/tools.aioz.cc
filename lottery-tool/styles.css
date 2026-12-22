@@ -2,7 +2,7 @@
 
 @font-face {
   font-family: "ChillRoundF";
-  src: url("./assets/fonts/ChillRoundFRegular.otf") format("opentype");
+  src: url("./assets/fonts/ChillRoundFRegular.woff2") format("woff2");
   font-weight: 400 600;
   font-style: normal;
   font-display: swap;
@@ -10,7 +10,7 @@
 
 @font-face {
   font-family: "ChillRoundF";
-  src: url("./assets/fonts/ChillRoundFBold.otf") format("opentype");
+  src: url("./assets/fonts/ChillRoundFBold.woff2") format("woff2");
   font-weight: 700 900;
   font-style: normal;
   font-display: swap;
