@@ -322,7 +322,7 @@ export class SetupView {
       attrs: {
         type: 'file',
         id: 'roster-file-input',
-        accept: '.xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        accept: '.csv,text/csv',
       },
     });
     fileInput.addEventListener('change', async () => {
@@ -338,7 +338,7 @@ export class SetupView {
       children: [
         el('span', {
           className: 'dropzone-title',
-          text: '点击选择或拖入 XLSX / CSV 名单文件',
+          text: '点击选择或拖入 CSV 名单文件',
         }),
         el('span', {
           className: 'dropzone-sub',

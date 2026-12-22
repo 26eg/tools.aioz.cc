@@ -10,7 +10,6 @@ import {
   type ImportResult,
 } from '../core/types';
 import { parseCsv, stripBom } from './csv';
-import { parseXlsxBuffer } from './xlsx';
 
 const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_IMPORT_ROWS = 5000;
@@ -313,24 +312,7 @@ export async function importLotteryFile(file: File): Promise<ImportResult> {
     return validateImportedRows(rows);
   }
 
-  if (
-    lowerName.endsWith('.xlsx') ||
-    file.type ===
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-  ) {
-    const buffer = await file.arrayBuffer();
-    let rows: string[][];
-    try {
-      rows = await parseXlsxBuffer(buffer);
-    } catch (err) {
-      return makeFileErrorResult(
-        err instanceof Error ? err.message : 'XLSX 文件解析失败，请检查文件格式。',
-      );
-    }
-    return validateImportedRows(rows);
-  }
-
   return makeFileErrorResult(
-    `不支持的文件类型「${file.name}」，请上传 .xlsx 或 .csv 文件。`,
+    `不支持的文件类型「${file.name}」，请上传 UTF-8 编码的 .csv 模板文件（Excel 请另存为 CSV UTF-8）。`,
   );
 }

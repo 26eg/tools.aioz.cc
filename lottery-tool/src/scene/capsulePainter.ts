@@ -21,12 +21,15 @@ function lerp(a: number, b: number, t: number): number {
 
 let cachedGiftImg: HTMLImageElement | null = null;
 let giftImgReady = false;
-let giftLoadStarted = false;
+let giftLoadInFlight = false;
+let giftRetryCount = 0;
+let giftRetryTimer: number | null = null;
+const MAX_ASSET_RETRIES = 3;
 const giftListeners = new Set<() => void>();
 
 /**
- * Preloads and decodes assets/gift-box.png once.
- * Never rejects or blocks drawing; falls back to vector gift box on failure.
+ * Preloads and decodes assets/gift-box.webp with automatic retry on transient network failures.
+ * Never rejects or blocks drawing; falls back to vector gift box until loaded.
  */
 export function ensureGiftBoxImage(onReady?: () => void): HTMLImageElement | null {
   if (onReady && !giftImgReady) {
@@ -35,34 +38,48 @@ export function ensureGiftBoxImage(onReady?: () => void): HTMLImageElement | nul
   if (giftImgReady && cachedGiftImg) {
     return cachedGiftImg;
   }
-  if (!giftLoadStarted && typeof Image !== 'undefined') {
-    giftLoadStarted = true;
+  if (!giftLoadInFlight && giftRetryTimer === null && giftRetryCount <= MAX_ASSET_RETRIES && typeof Image !== 'undefined') {
+    giftLoadInFlight = true;
     const img = new Image();
-    img.src = './assets/gift-box.webp';
     const notify = () => {
       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
         cachedGiftImg = img;
         giftImgReady = true;
+        giftLoadInFlight = false;
+        giftRetryCount = 0;
         for (const cb of Array.from(giftListeners)) {
           cb();
         }
         giftListeners.clear();
       }
     };
+    const handleError = () => {
+      giftLoadInFlight = false;
+      giftImgReady = false;
+      if (giftRetryCount < MAX_ASSET_RETRIES) {
+        giftRetryCount += 1;
+        const delayMs = giftRetryCount * 1200;
+        giftRetryTimer = window.setTimeout(() => {
+          giftRetryTimer = null;
+          ensureGiftBoxImage();
+        }, delayMs);
+      } else {
+        giftListeners.clear();
+      }
+    };
+    img.src = './assets/gift-box.webp';
     if (typeof img.decode === 'function') {
       img.decode().then(notify).catch(() => {
+        if (img.complete && img.naturalWidth > 0) {
+          notify();
+          return;
+        }
         img.onload = notify;
-        img.onerror = () => {
-          giftImgReady = false;
-          giftListeners.clear();
-        };
+        img.onerror = handleError;
       });
     } else {
       img.onload = notify;
-      img.onerror = () => {
-        giftImgReady = false;
-        giftListeners.clear();
-      };
+      img.onerror = handleError;
     }
   }
   return giftImgReady ? cachedGiftImg : null;

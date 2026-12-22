@@ -1,7 +1,7 @@
 // Copyright (c) 2026 26eg
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { copyFile, mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { build, transform } from 'esbuild';
 
 await transform(await readFile('lottery-tool/styles.css', 'utf8'), { loader: 'css' });
@@ -17,5 +17,4 @@ await build({
   legalComments: 'none',
   charset: 'utf8',
 });
-await copyFile('lottery-tool/src/vendor-compat.js', 'lottery-tool/dist/vendor-compat.js');
 console.log('Lottery tool browser bundle built.');
