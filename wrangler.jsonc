@@ -1,0 +1,9 @@
+{
+  "name": "tools-aioz-cc",
+  "compatibility_date": "2026-04-01",
+  "assets": {
+    "directory": "./.pages-dist",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  }
+}

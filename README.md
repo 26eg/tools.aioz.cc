@@ -133,4 +133,13 @@ node scripts/build-pages.mjs
 node scripts/serve-local.mjs .pages-dist
 ```
 
+### Cloudflare Workers（Static Assets）兼容构建配置
+
+本仓库同时兼容 Cloudflare Pages 与 Cloudflare Workers（Static Assets，无需编写 Worker 运行时脚本，纯静态资源仍遵循 `_headers`、`_redirects` 与 `404.html`）。
+
+- 配置文件：`wrangler.jsonc`（指向白名单构建目录 `./.pages-dist`）
+- 构建命令：`node scripts/build-pages.mjs`
+- 部署命令：`npx wrangler deploy`
+- 环境变量：`scripts/build-manifest.mjs` 同时支持 `CF_PAGES_COMMIT_SHA` 与 `WORKERS_CI_COMMIT_SHA`，自动生成对应提交的源码链接。
+
 本地预览地址为 `http://127.0.0.1:4175/`。启动预览后，在另一终端运行 `node scripts/test-pages-browser.mjs`，截图默认写入 `.test-output/pages-preview/`。该构建从显式清单复制运行资源并在输出目录生成脚本清单。审阅通过后，Cloudflare Pages 的构建命令设为 `node scripts/build-pages.mjs`，输出目录设为 `.pages-dist`。两项配置需在同一次发布切换。

@@ -103,7 +103,7 @@ try {
   const redirect = await page.request.get(base + '/xlsx-image-link-to-image-tool.html', { maxRedirects: 0 });
   assert.equal(redirect.status(), 301);
   assert.equal(redirect.headers().location, '/xlsx-image-link-to-image-tool/');
-  for (const path of ['/README.md', '/package.json', '/scripts/test-pages-browser.mjs', '/.git/config', '/xlsx-desensitizer/VALIDATION.md', '/xlsx-desensitizer/src/app.ts', '/lottery-tool/src/main.ts']) {
+  for (const path of ['/README.md', '/package.json', '/wrangler.jsonc', '/scripts/test-pages-browser.mjs', '/.git/config', '/xlsx-desensitizer/VALIDATION.md', '/xlsx-desensitizer/src/app.ts', '/lottery-tool/src/main.ts']) {
     assert.equal((await page.request.get(base + path)).status(), 404, path);
   }
   assert.match((await page.request.get(base + '/xlsx-desensitizer/')).headers()['content-security-policy'], /connect-src 'none'/);
