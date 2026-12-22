@@ -63,6 +63,7 @@ export class SpriteImage {
         ready();
       }
     };
+    image.crossOrigin = 'anonymous';
     image.src = this.url;
   }
 }

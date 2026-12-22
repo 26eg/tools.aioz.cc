@@ -100,25 +100,43 @@ export function createSetupResourceStatus(): {
     pendingWarmText = null;
     const token = ++warmToken;
 
-    const candidateFaces = Array.from(fonts).filter(
-      (face) => normalizeFamily(face.family) === WEB_FONT_FAMILY && face.status === 'unloaded',
-    );
+    void (async () => {
+      // Wait for any in-flight core/earlier font downloads before starting CSV extra shards
+      // so weak links are not flooded with concurrent WOFF2 streams.
+      const inFlight = Array.from(fonts).filter(
+        (face) => normalizeFamily(face.family) === WEB_FONT_FAMILY && face.status === 'loading',
+      );
+      if (inFlight.length > 0) {
+        await Promise.allSettled(inFlight.map((face) => face.loaded));
+        if (destroyed || token !== warmToken) return;
+      }
 
-    const pReg = fonts.load(`400 18px "${WEB_FONT_FAMILY}"`, uniqueChars);
-    const pBold = fonts.load(`800 18px "${WEB_FONT_FAMILY}"`, uniqueChars);
+      const candidateFaces = Array.from(fonts).filter(
+        (face) => normalizeFamily(face.family) === WEB_FONT_FAMILY && face.status === 'unloaded',
+      );
 
-    const startedExtraLoad =
-      candidateFaces.some((face) => face.status === 'loading') ||
-      fonts.status === 'loading';
+      let startedExtraLoad = false;
+      let anyRejected = false;
 
-    if (startedExtraLoad) {
-      extraShardState = 'loading';
-      refresh();
-    }
+      // Load Regular (400) and Bold (800) sequentially to halve peak concurrency.
+      for (const weight of ['400', '800'] as const) {
+        const promise = fonts.load(`${weight} 18px "${WEB_FONT_FAMILY}"`, uniqueChars);
+        if (
+          !startedExtraLoad &&
+          (candidateFaces.some((face) => face.status === 'loading') || fonts.status === 'loading')
+        ) {
+          startedExtraLoad = true;
+          extraShardState = 'loading';
+          refresh();
+        }
+        try {
+          await promise;
+        } catch {
+          anyRejected = true;
+        }
+        if (destroyed || token !== warmToken) return;
+      }
 
-    void Promise.allSettled([pReg, pBold]).then((results) => {
-      if (destroyed || token !== warmToken) return;
-      const anyRejected = results.some((r) => r.status === 'rejected');
       const errorCount = candidateFaces.filter((face) => face.status === 'error').length;
       const loadedCount = candidateFaces.filter((face) => face.status === 'loaded').length;
 
@@ -130,7 +148,7 @@ export function createSetupResourceStatus(): {
         extraShardState = 'idle';
       }
       refresh();
-    });
+    })();
   };
 
   const handleFontStyleEvent = () => {
