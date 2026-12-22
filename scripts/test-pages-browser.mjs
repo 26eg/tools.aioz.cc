@@ -143,15 +143,16 @@ try {
   await lotteryPage.getByRole('status').filter({ hasText: /扭蛋素材（0\/2）/ }).waitFor();
   assert.ok((await lotteryPage.locator('.setup-resource-status').textContent()).includes('圆体'));
   assert.deepEqual(lotteryFontRequests, [], 'setup must work before the font stylesheet arrives');
+  machineGate.resolve();
+  await lotteryPage.getByRole('status').filter({ hasText: /扭蛋素材（1\/2）/ }).waitFor();
+  assert.deepEqual(lotteryFontRequests, [], 'fonts must wait until gachapon images settle');
+  giftGate.resolve();
   fontStyleGate.resolve();
   await lotteryPage.waitForFunction(() => document.getElementById('lottery-font-style')?.dataset.loadState === 'ready');
   await lotteryPage.evaluate(() => document.fonts.ready.then(() => undefined));
   assert.equal(lotteryFontRequests.length, 2, 'cold setup should request only two fonts');
   assert.ok(lotteryFontRequests.some((url) => /gift-round-regular-core\./.test(url)));
   assert.ok(lotteryFontRequests.some((url) => /gift-round-bold-core\./.test(url)));
-  machineGate.resolve();
-  await lotteryPage.getByRole('status').filter({ hasText: /扭蛋素材（1\/2）/ }).waitFor();
-  giftGate.resolve();
   await lotteryPage.getByRole('status').filter({ hasText: '显示资源已就绪' }).waitFor();
   const extShardGate = Promise.withResolvers();
   await lotteryPage.route('**/lottery-tool/assets/fonts/web/files/gift-round-*-ext-*.woff2', async (route) => {

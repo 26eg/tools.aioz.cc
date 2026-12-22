@@ -3,6 +3,7 @@
 
 import { ensureGiftBoxImage } from './scene/capsulePainter';
 import { preloadMachineImage } from './scene/gachaponScene';
+import { giftBoxSprite, machineSprite } from './scene/spriteImage';
 import { LotteryApp } from './ui/app';
 
 function activateStyle(id: string): Promise<boolean> {
@@ -20,7 +21,39 @@ function activateStyle(id: string): Promise<boolean> {
       if (link.sheet) finish(true);
     }, { signal: events.signal });
     link.addEventListener('error', () => finish(false), { signal: events.signal });
+    if (!link.getAttribute('href') && link.dataset.href) {
+      link.href = link.dataset.href;
+    }
     link.rel = 'stylesheet';
+  });
+}
+
+function waitForSprites(timeoutMs = 12000): Promise<void> {
+  const sprites = [machineSprite, giftBoxSprite];
+  const isSettled = () =>
+    sprites.every((sprite) => sprite.status === 'ready' || sprite.status === 'unavailable');
+
+  if (isSettled()) return Promise.resolve();
+
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    let timer = 0;
+    const unsubs: Array<() => void> = [];
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      for (const unsub of unsubs) unsub();
+      resolve();
+    };
+    for (const sprite of sprites) {
+      unsubs.push(
+        sprite.subscribe(() => {
+          if (isSettled()) done();
+        }),
+      );
+    }
+    timer = window.setTimeout(done, timeoutMs);
   });
 }
 
@@ -42,14 +75,13 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
-  // Typography and artwork are optional for starting or using the tool.
-  void activateStyle('lottery-font-style');
+  // Load small gachapon sprites first so larger web fonts never starve artwork on slow links.
   const app = new LotteryApp(root);
   await app.init();
-  window.setTimeout(() => {
-    preloadMachineImage();
-    ensureGiftBoxImage();
-  }, 400);
+  preloadMachineImage();
+  ensureGiftBoxImage();
+  await waitForSprites();
+  void activateStyle('lottery-font-style');
 }
 
 if (document.readyState === 'loading') {
