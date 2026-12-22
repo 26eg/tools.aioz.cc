@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["xlsx-desensitizer/src/**/*.ts"]
+  "include": ["xlsx-desensitizer/src/**/*.ts", "lottery-tool/src/**/*.ts"]
 }

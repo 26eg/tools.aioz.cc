@@ -26,6 +26,11 @@ const assets = [
   'xlsx-workbook-merger/index.html', 'xlsx-workbook-merger/app.js', 'xlsx-workbook-merger/core.js',
   'xlsx-workbook-merger/vendor/exceljs.min.js', 'xlsx-workbook-merger/vendor/LICENSE.exceljs.txt',
   'xlsx-workbook-merger/vendor/THIRD-PARTY-EXCELJS.txt',
+  'lottery-tool/index.html', 'lottery-tool/styles.css',
+  'lottery-tool/dist/app.js', 'lottery-tool/dist/vendor-compat.js',
+  'lottery-tool/assets/machine.png', 'lottery-tool/assets/gift-box.png',
+  'lottery-tool/assets/fonts/ChillRoundFRegular.otf', 'lottery-tool/assets/fonts/ChillRoundFBold.otf',
+  'lottery-tool/vendor/LICENSE.qrcode-generator.txt', 'lottery-tool/vendor/LICENSE.font-ofl.txt',
 ];
 const manifest = 'tampermonkey-scripts/manifest.json';
 const allowed = [...assets, manifest];

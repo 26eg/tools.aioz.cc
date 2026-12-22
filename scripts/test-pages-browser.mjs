@@ -6,7 +6,7 @@ const base = process.env.AIOZ_PREVIEW_URL ?? 'http://127.0.0.1:4175';
 const output = process.env.AIOZ_BROWSER_OUTPUT ?? '.test-output/pages-preview';
 const routes = [
   '/', '/tampermonkey-scripts/', '/qr-code-tool/', '/xlsx-image-link-to-image-tool/',
-  '/xlsx-workbook-merger/', '/xlsx-desensitizer/',
+  '/xlsx-workbook-merger/', '/xlsx-desensitizer/', '/lottery-tool/',
 ];
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel: process.env.AIOZ_BROWSER_CHANNEL ?? 'chrome' });
@@ -18,6 +18,7 @@ try {
     await page.setViewportSize({ width, height: 900 });
     for (const route of routes) {
       assert.equal((await page.goto(base + route)).status(), 200, route);
+      await page.locator('.aioz-footer p').first().waitFor();
       assert.equal(await page.locator('.aioz-footer p').count(), 3, route);
       assert.equal(await page.getByRole('link', { name: '源码与许可' }).getAttribute('href'), '/licenses.html');
       assert.equal(await page.locator('.aioz-footer p').last().textContent(), 'Designed by 26eg · AI-assisted development');
@@ -94,19 +95,21 @@ try {
   assert.ok(await page.locator('#corresponding-source').getAttribute('href'));
   for (const path of ['/LICENSE', '/BRAND.md', '/THIRD-PARTY-NOTICES.md',
     '/qr-code-tool/vendor/LICENSE-jsQR.txt', '/qr-code-tool/vendor/LICENSE-qrcode-generator.txt',
-    '/xlsx-workbook-merger/vendor/THIRD-PARTY-EXCELJS.txt']) {
+    '/xlsx-workbook-merger/vendor/THIRD-PARTY-EXCELJS.txt',
+    '/lottery-tool/vendor/LICENSE.qrcode-generator.txt', '/lottery-tool/vendor/LICENSE.font-ofl.txt']) {
     assert.equal((await page.request.get(base + path)).status(), 200, path);
   }
 
   const redirect = await page.request.get(base + '/xlsx-image-link-to-image-tool.html', { maxRedirects: 0 });
   assert.equal(redirect.status(), 301);
   assert.equal(redirect.headers().location, '/xlsx-image-link-to-image-tool/');
-  for (const path of ['/README.md', '/package.json', '/scripts/test-pages-browser.mjs', '/.git/config', '/xlsx-desensitizer/VALIDATION.md', '/xlsx-desensitizer/src/app.ts']) {
+  for (const path of ['/README.md', '/package.json', '/scripts/test-pages-browser.mjs', '/.git/config', '/xlsx-desensitizer/VALIDATION.md', '/xlsx-desensitizer/src/app.ts', '/lottery-tool/src/main.ts']) {
     assert.equal((await page.request.get(base + path)).status(), 404, path);
   }
   assert.match((await page.request.get(base + '/xlsx-desensitizer/')).headers()['content-security-policy'], /connect-src 'none'/);
+  assert.match((await page.request.get(base + '/lottery-tool/')).headers()['content-security-policy'], /connect-src 'none'/);
   assert.deepEqual(errors, []);
-  console.log('Six pages × four widths, script routes, QR round trip, image conversion, workbook merge, and publication boundaries passed.');
+  console.log('Seven pages × four widths, script routes, QR round trip, image conversion, workbook merge, and publication boundaries passed.');
 } finally {
   await browser.close();
 }

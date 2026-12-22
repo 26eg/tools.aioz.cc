@@ -25,6 +25,7 @@ AIOZ 自有站点、通用网页工具、构建与测试代码，以及「Amazon
 | `xlsx-workbook-merger/` | XLSX 工作簿批量合并工具（按表头对齐、纯前端本地处理） |
 | `xlsx-image-link-to-image-tool/` | XLSX 图片链接转图片工具（纯前端，本地处理） |
 | `tampermonkey-scripts/` | 篡改猴（Tampermonkey）用户脚本合集及其导航页 |
+| `lottery-tool/` | 大屏抽奖工具（支持多主题扩展，内置扭蛋礼物交换主题，全程本地离线处理） |
 | `scripts/build-manifest.mjs` | 构建脚本：扫描 `*.user.js` 元数据生成 `manifest.json` |
 
 ## 添加 / 更新篡改猴脚本
