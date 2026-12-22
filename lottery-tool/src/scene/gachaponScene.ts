@@ -7,6 +7,7 @@ import { MACHINE_CALIBRATION } from './machineCalibration';
 import { GachaponPhysics, type CapsuleBall } from './physics';
 import type { RevealStartSnapshot } from './revealOverlay';
 import { SoundEffects } from './sound';
+import { machineSprite } from './spriteImage';
 
 export interface GachaponSceneOptions {
   readonly onTriggerDraw: () => void;
@@ -48,63 +49,10 @@ function easeInOutQuad(t: number): number {
   return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
 }
 
-let cachedMachineImg: HTMLImageElement | null = null;
-let machineImgReadyGlobal = false;
-let machineLoadInFlight = false;
-let machineRetryCount = 0;
-let machineRetryTimer: number | null = null;
-const MAX_MACHINE_RETRIES = 3;
-const machineListeners = new Set<(img: HTMLImageElement) => void>();
-
-/**
- * Preloads assets/machine.webp once with automatic retry on transient network errors.
- */
 export function preloadMachineImage(
   onReady?: (img: HTMLImageElement) => void,
 ): HTMLImageElement | null {
-  if (onReady && !machineImgReadyGlobal) {
-    machineListeners.add(onReady);
-  }
-  if (machineImgReadyGlobal && cachedMachineImg) {
-    return cachedMachineImg;
-  }
-  if (
-    !machineLoadInFlight &&
-    machineRetryTimer === null &&
-    machineRetryCount <= MAX_MACHINE_RETRIES &&
-    typeof Image !== 'undefined'
-  ) {
-    machineLoadInFlight = true;
-    const img = new Image();
-    img.onload = () => {
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        cachedMachineImg = img;
-        machineImgReadyGlobal = true;
-        machineLoadInFlight = false;
-        machineRetryCount = 0;
-        for (const cb of Array.from(machineListeners)) {
-          cb(img);
-        }
-        machineListeners.clear();
-      }
-    };
-    img.onerror = () => {
-      machineLoadInFlight = false;
-      machineImgReadyGlobal = false;
-      if (machineRetryCount < MAX_MACHINE_RETRIES) {
-        machineRetryCount += 1;
-        const delayMs = machineRetryCount * 1200;
-        machineRetryTimer = window.setTimeout(() => {
-          machineRetryTimer = null;
-          preloadMachineImage();
-        }, delayMs);
-      } else {
-        machineListeners.clear();
-      }
-    };
-    img.src = './assets/machine.webp';
-  }
-  return machineImgReadyGlobal ? cachedMachineImg : null;
+  return machineSprite.load(onReady);
 }
 
 export class GachaponScene implements LotteryPlayAdapter {

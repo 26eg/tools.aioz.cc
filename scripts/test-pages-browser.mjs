@@ -108,6 +108,68 @@ try {
   }
   assert.match((await page.request.get(base + '/xlsx-desensitizer/')).headers()['content-security-policy'], /connect-src 'none'/);
   assert.match((await page.request.get(base + '/lottery-tool/')).headers()['content-security-policy'], /connect-src 'none'/);
+  const lotteryPage = await browser.newPage();
+  const lotteryCdp = await lotteryPage.context().newCDPSession(lotteryPage);
+  await lotteryCdp.send('DOM.enable');
+  await lotteryCdp.send('CSS.enable');
+  await lotteryCdp.send('CSS.setLocalFontsEnabled', { enabled: false });
+  const lotteryFontRequests = [];
+  lotteryPage.on('request', (request) => {
+    if (request.resourceType() === 'font') lotteryFontRequests.push(new URL(request.url()).pathname);
+  });
+  const scriptGate = Promise.withResolvers();
+  const styleGate = Promise.withResolvers();
+  const fontStyleGate = Promise.withResolvers();
+  const machineGate = Promise.withResolvers();
+  const giftGate = Promise.withResolvers();
+  for (const [path, gate] of [
+    ['dist/app.js', scriptGate],
+    ['styles.css', styleGate],
+    ['assets/fonts/web/fonts.css', fontStyleGate],
+    ['assets/machine.webp', machineGate],
+    ['assets/gift-box.webp', giftGate],
+  ]) {
+    await lotteryPage.route(`**/lottery-tool/${path}`, async (route) => {
+      await gate.promise;
+      await route.continue();
+    });
+  }
+  await lotteryPage.goto(base + '/lottery-tool/', { waitUntil: 'commit' });
+  await lotteryPage.getByText('正在启动抽奖工具…', { exact: true }).waitFor();
+  await lotteryPage.getByRole('progressbar', { name: '正在加载抽奖工具界面' }).waitFor();
+  scriptGate.resolve();
+  styleGate.resolve();
+  await lotteryPage.getByTestId('start-rehearsal-btn').waitFor();
+  await lotteryPage.getByRole('status').filter({ hasText: /扭蛋素材（0\/2）/ }).waitFor();
+  assert.ok((await lotteryPage.locator('.setup-resource-status').textContent()).includes('圆体'));
+  assert.deepEqual(lotteryFontRequests, [], 'setup must work before the font stylesheet arrives');
+  fontStyleGate.resolve();
+  await lotteryPage.waitForFunction(() => document.getElementById('lottery-font-style')?.dataset.loadState === 'ready');
+  await lotteryPage.evaluate(() => document.fonts.ready.then(() => undefined));
+  assert.equal(lotteryFontRequests.length, 2, 'cold setup should request only two fonts');
+  assert.ok(lotteryFontRequests.some((url) => /gift-round-regular-core\./.test(url)));
+  assert.ok(lotteryFontRequests.some((url) => /gift-round-bold-core\./.test(url)));
+  machineGate.resolve();
+  await lotteryPage.getByRole('status').filter({ hasText: /扭蛋素材（1\/2）/ }).waitFor();
+  giftGate.resolve();
+  await lotteryPage.getByRole('status').filter({ hasText: '显示资源已就绪' }).waitFor();
+  const extShardGate = Promise.withResolvers();
+  await lotteryPage.route('**/lottery-tool/assets/fonts/web/files/gift-round-*-ext-*.woff2', async (route) => {
+    await extShardGate.promise;
+    await route.continue();
+  });
+  const extCsv = '\uFEFF人名,礼物名称\r\n龘一,保温杯\r\n小林,小夜灯\r\n';
+  await lotteryPage.setInputFiles('#roster-file-input', {
+    name: 'ext-font.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(extCsv, 'utf8'),
+  });
+  await lotteryPage.getByRole('status').filter({ hasText: '名单包含扩展字符，正在补充加载圆体分片' }).waitFor();
+  extShardGate.resolve();
+  await lotteryPage.getByRole('status').filter({ hasText: '显示资源已就绪（已补充加载名单扩展字体分片）' }).waitFor();
+  assert.ok(lotteryFontRequests.some((url) => /gift-round-regular-ext-/.test(url)), 'expected regular ext shard');
+  assert.ok(lotteryFontRequests.some((url) => /gift-round-bold-ext-/.test(url)), 'expected bold ext shard');
+  await lotteryPage.close();
   assert.deepEqual(errors, []);
   console.log('Seven pages × four widths, script routes, QR round trip, image conversion, workbook merge, and publication boundaries passed.');
 } finally {

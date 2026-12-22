@@ -1,10 +1,21 @@
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = join(root, '.pages-dist');
+const lotteryFontDir = 'lottery-tool/assets/fonts/web';
+const lotteryFontCss = `${lotteryFontDir}/fonts.css`;
+const fontCss = await readFile(join(root, lotteryFontCss), 'utf8');
+// Keep the published font inventory tied to the generated CSS.
+const fontNames = Array.from(fontCss.matchAll(/src:url\("\.\/files\/(gift-round-(?:regular|bold)-(?:core|ext-\d{2})\.[a-f0-9]{16}\.woff2)"\)/g), (match) => match[1]);
+const referencedUrls = Array.from(fontCss.matchAll(/url\(/g)).length;
+const fontCores = ['regular', 'bold'].every((style) =>
+  fontNames.filter((name) => name.startsWith(`gift-round-${style}-core.`)).length === 1);
+if (!fontCores || fontNames.length !== referencedUrls || new Set(fontNames).size !== fontNames.length) {
+  throw new Error('Lottery font CSS has an invalid file inventory.');
+}
 const assets = [
   'index.html', '404.html', 'licenses.html', 'LICENSE', 'BRAND.md', 'THIRD-PARTY-NOTICES.md',
   'site.css', '_headers', '_redirects',
@@ -29,7 +40,7 @@ const assets = [
   'lottery-tool/index.html', 'lottery-tool/styles.css',
   'lottery-tool/dist/app.js',
   'lottery-tool/assets/machine.webp', 'lottery-tool/assets/gift-box.webp',
-  'lottery-tool/assets/fonts/ChillRoundFRegular.woff2', 'lottery-tool/assets/fonts/ChillRoundFBold.woff2',
+  lotteryFontCss, ...fontNames.map((name) => `${lotteryFontDir}/files/${name}`),
   'lottery-tool/vendor/LICENSE.qrcode-generator.txt', 'lottery-tool/vendor/LICENSE.font-ofl.txt',
 ];
 const manifest = 'tampermonkey-scripts/manifest.json';

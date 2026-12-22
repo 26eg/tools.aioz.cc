@@ -13,6 +13,7 @@ import {
 import { generateTemplateCsv, triggerCsvDownload } from '../io/csv';
 import { importLotteryFile } from '../io/importer';
 import { clearChildren, el } from './dom';
+import { createSetupResourceStatus } from './setupResourceStatus';
 import { createBowSvg } from './svgAssets';
 
 export interface SetupConfigDraft {
@@ -59,8 +60,10 @@ export class SetupView {
   private readonly testKeyStatusEl: HTMLElement;
   private readonly testKeyBtn: HTMLButtonElement;
   private readonly keyTagsSlot: HTMLElement;
+  private readonly resourceStatus = createSetupResourceStatus();
 
   private isCapturingKey = false;
+  private titleWarmTimer: number | null = null;
   private readonly onCaptureKeyDownBound = (e: KeyboardEvent) => this.handleCaptureKey(e);
 
   constructor(
@@ -102,7 +105,12 @@ export class SetupView {
   }
 
   destroy(): void {
+    if (this.titleWarmTimer !== null) {
+      window.clearTimeout(this.titleWarmTimer);
+      this.titleWarmTimer = null;
+    }
     this.stopKeyCapture();
+    this.resourceStatus.destroy();
   }
 
   private buildLayout(): void {
@@ -126,6 +134,7 @@ export class SetupView {
                   className: 'setup-subtitle',
                   text: '当前主题：扭蛋礼物交换 · 支持触屏、鼠标与翻页笔，全程本地离线运行',
                 }),
+                this.resourceStatus.element,
               ],
             }),
           ],
@@ -165,6 +174,19 @@ export class SetupView {
     titleInput.value = this.draft.title;
     titleInput.addEventListener('input', () => {
       this.draft.title = titleInput.value;
+      if (this.titleWarmTimer !== null) {
+        window.clearTimeout(this.titleWarmTimer);
+      }
+      const rosterText = this.draft.importResult?.entries
+        .map((entry) => `${entry.name}${entry.giftName}`)
+        .join('') ?? '';
+      const combined = `${this.draft.title}${rosterText}`;
+      if (combined.trim()) {
+        this.titleWarmTimer = window.setTimeout(() => {
+          this.titleWarmTimer = null;
+          this.resourceStatus.warmFontsForText(combined);
+        }, 250);
+      }
     });
 
     const orderSelect = el('div', {
@@ -478,6 +500,10 @@ export class SetupView {
       this.draft.importResult = result;
       this.draft.importedFileName = file.name;
       this.renderPreview();
+      if (result.entries.length > 0) {
+        const text = `${this.draft.title}${result.entries.map((entry) => `${entry.name}${entry.giftName}`).join('')}`;
+        this.resourceStatus.warmFontsForText(text);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : '文件解析失败。';
       this.draft.importResult = {

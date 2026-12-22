@@ -11,3 +11,6 @@
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+/lottery-tool/assets/fonts/web/files/*
+  Cache-Control: public, max-age=31536000, immutable

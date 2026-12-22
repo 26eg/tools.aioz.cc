@@ -1,16 +1,16 @@
 /* Copyright (c) 2026 26eg | SPDX-License-Identifier: AGPL-3.0-only */
 
 @font-face {
-  font-family: "ChillRoundF";
-  src: url("./assets/fonts/ChillRoundFRegular.woff2") format("woff2");
+  font-family: "AIOZ Gift Round Local";
+  src: local("ChillRoundFRegular");
   font-weight: 400 600;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "ChillRoundF";
-  src: url("./assets/fonts/ChillRoundFBold.woff2") format("woff2");
+  font-family: "AIOZ Gift Round Local";
+  src: local("ChillRoundFBold");
   font-weight: 700 900;
   font-style: normal;
   font-display: swap;
@@ -31,7 +31,7 @@
   --card-cream: #fffdf5;
   --card-border: #e7dec8;
   --shadow-soft: 0 18px 42px rgba(21, 74, 52, 0.11);
-  --font-display: "ChillRoundF", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "AIOZ Gift Round Local", "AIOZ Gift Round", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 *,
@@ -133,6 +133,23 @@ body {
   margin: 4px 0 0;
   font-size: 0.95rem;
   color: var(--ink-muted);
+}
+
+.setup-resource-status {
+  width: fit-content;
+  margin: 7px 0 0;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: #e5f1e7;
+  color: var(--ink-deep);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.setup-resource-status[data-load-state="fallback"] {
+  background: #f9e9d2;
+  color: #704219;
 }
 
 .setup-top-actions,

@@ -6,6 +6,7 @@ import {
   GIFT_BOX_SPEC,
   type CapsulePalette,
 } from './machineCalibration';
+import { giftBoxSprite } from './spriteImage';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -19,70 +20,8 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-let cachedGiftImg: HTMLImageElement | null = null;
-let giftImgReady = false;
-let giftLoadInFlight = false;
-let giftRetryCount = 0;
-let giftRetryTimer: number | null = null;
-const MAX_ASSET_RETRIES = 3;
-const giftListeners = new Set<() => void>();
-
-/**
- * Preloads and decodes assets/gift-box.webp with automatic retry on transient network failures.
- * Never rejects or blocks drawing; falls back to vector gift box until loaded.
- */
 export function ensureGiftBoxImage(onReady?: () => void): HTMLImageElement | null {
-  if (onReady && !giftImgReady) {
-    giftListeners.add(onReady);
-  }
-  if (giftImgReady && cachedGiftImg) {
-    return cachedGiftImg;
-  }
-  if (!giftLoadInFlight && giftRetryTimer === null && giftRetryCount <= MAX_ASSET_RETRIES && typeof Image !== 'undefined') {
-    giftLoadInFlight = true;
-    const img = new Image();
-    const notify = () => {
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        cachedGiftImg = img;
-        giftImgReady = true;
-        giftLoadInFlight = false;
-        giftRetryCount = 0;
-        for (const cb of Array.from(giftListeners)) {
-          cb();
-        }
-        giftListeners.clear();
-      }
-    };
-    const handleError = () => {
-      giftLoadInFlight = false;
-      giftImgReady = false;
-      if (giftRetryCount < MAX_ASSET_RETRIES) {
-        giftRetryCount += 1;
-        const delayMs = giftRetryCount * 1200;
-        giftRetryTimer = window.setTimeout(() => {
-          giftRetryTimer = null;
-          ensureGiftBoxImage();
-        }, delayMs);
-      } else {
-        giftListeners.clear();
-      }
-    };
-    img.src = './assets/gift-box.webp';
-    if (typeof img.decode === 'function') {
-      img.decode().then(notify).catch(() => {
-        if (img.complete && img.naturalWidth > 0) {
-          notify();
-          return;
-        }
-        img.onload = notify;
-        img.onerror = handleError;
-      });
-    } else {
-      img.onload = notify;
-      img.onerror = handleError;
-    }
-  }
-  return giftImgReady ? cachedGiftImg : null;
+  return giftBoxSprite.load(onReady);
 }
 
 function getPalette(colorIndex: number): CapsulePalette {

@@ -119,6 +119,19 @@ ZIP 新增 `字段关联说明.md` / `字段关联清单.json`，来自本次实
 AIOZ_BROWSER_CHANNEL=chrome npm run test:matrix-browser
 ```
 
+## 大屏抽奖字体
+
+抽奖页先呈现内联启动卡片。配置界面样式就绪后即可操作，字体和扭蛋素材的加载单独显示状态。浏览器先尝试通过 `local()` 匹配已安装的同款寒蝉全圆体，再使用 AIOZ Gift Round 自托管分包。常规体和粗体各有一个首包，覆盖 GB2312 一级汉字、抽奖界面已知字符、ASCII 和标点。其余字形通过 `unicode-range` 按需加载，原字体缺字时由浏览器回退。发布目录只复制生成的样式和其引用的字体文件。
+
+更新抽奖界面固定文案或原始字体后，使用 Python 3.11+ 和 `fonttools[woff]` 重新生成 `lottery-tool/assets/fonts/web/`。普通 Node 构建和 Cloudflare 部署直接使用已生成的资源。
+
+```sh
+python3 -m pip install 'fonttools[woff]==4.69.1' 'brotli==1.2.1'
+python3 scripts/build-lottery-fonts.py
+```
+
+发布时包含最新 `fonts.css` 及其中引用的哈希命名字体文件。若本地 `.pages-dist` 留有上一版文件，可先将目录移到工作区其他位置再构建。
+
 ## Cloudflare Pages 构建配置
 
 - 构建命令：`node scripts/build-manifest.mjs`

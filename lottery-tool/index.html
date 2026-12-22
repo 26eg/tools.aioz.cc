@@ -5,11 +5,26 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>大屏抽奖工具 · AIOZ 效能工坊</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f47c26'/%3E%3Ccircle cx='32' cy='32' r='22' fill='%23fffdf5'/%3E%3Cpath d='M10 32h44' stroke='%23cfa355' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23f26f55'/%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/site.css" />
-    <link rel="stylesheet" href="./styles.css" />
+    <style>
+      body:has(.lottery-startup){margin:0;background:#fdf7e7}
+      .lottery-startup{box-sizing:border-box;width:min(calc(100% - 32px),540px);margin:clamp(24px,12vh,120px) auto 24px;padding:24px;border:1px solid #e7dec8;border-radius:20px;background:#fffdf5;color:#154a34;font:400 1rem/1.5 system-ui,sans-serif}
+      .lottery-startup h1{margin:0;font-size:1.5rem}
+      .lottery-startup p{margin:8px 0 12px}
+      .lottery-startup progress{display:block;width:100%;height:12px;accent-color:#286248}
+    </style>
+    <link id="lottery-site-style" rel="preload" as="style" href="/site.css" />
+    <link id="lottery-app-style" rel="preload" as="style" href="./styles.css" />
+    <link id="lottery-font-style" rel="preload" as="style" href="./assets/fonts/web/fonts.css" data-load-state="loading" />
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <main class="lottery-startup">
+        <h1>大屏抽奖工具</h1>
+        <p id="lottery-startup-message" role="status">正在启动抽奖工具…</p>
+        <progress aria-label="正在加载抽奖工具界面"></progress>
+        <noscript>请启用 JavaScript 后刷新页面。</noscript>
+      </main>
+    </div>
     <script type="module" src="./dist/app.js"></script>
   </body>
 </html>
