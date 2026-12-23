@@ -30,32 +30,192 @@ function getPalette(colorIndex: number): CapsulePalette {
   return CAPSULE_PALETTES[idx]!;
 }
 
+const DEG_TO_RAD = Math.PI / 180;
+
+interface SphericalPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
 /**
- * Draws the signature curved 2x2 studio softbox window reflection
- * fixed to upper-left light direction (matching 同色开壳分镜.png).
+ * Projects a spherical (latitude, longitude) coordinate in degrees onto the
+ * camera plane of a sphere of radius `r`, tilted by `pitchRad` (positive tilts
+ * the equator downward to match the capsule's curved gold seam).
  */
-function drawWindowGlint(
+function projectSpherePoint(
+  r: number,
+  latDeg: number,
+  lonDeg: number,
+  pitchRad: number,
+): SphericalPoint {
+  const lat = latDeg * DEG_TO_RAD;
+  const lon = lonDeg * DEG_TO_RAD;
+  const cosLat = Math.cos(lat);
+  const x0 = cosLat * Math.sin(lon);
+  const y0 = -Math.sin(lat);
+  const z0 = cosLat * Math.cos(lon);
+  const cosP = Math.cos(pitchRad);
+  const sinP = Math.sin(pitchRad);
+  return {
+    x: r * x0,
+    y: r * (y0 * cosP + z0 * sinP),
+  };
+}
+
+/**
+ * Traces a single rounded rectangular window pane mapped onto spherical
+ * coordinates so all four edges curve smoothly around the shell surface.
+ */
+function traceSphericalPane(
   ctx: CanvasRenderingContext2D,
   r: number,
-  alpha = 0.76,
-  cxOffset = -0.35,
-  cyOffset = -0.34,
-  rot = -0.52,
+  latMin: number,
+  latMax: number,
+  lonMin: number,
+  lonMax: number,
+  pitchRad: number,
+  cornerDeg = 2.6,
+  edgeSteps = 8,
+  cornerSteps = 4,
 ): void {
-  ctx.save();
-  ctx.translate(r * cxOffset, r * cyOffset);
-  ctx.rotate(rot);
-  const pw = r * 0.19;
-  const ph = r * 0.125;
-  const gap = Math.max(1.6, r * 0.052);
-  ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+  const maxCorner = Math.min((latMax - latMin) * 0.42, (lonMax - lonMin) * 0.42);
+  const c = Math.max(0.4, Math.min(cornerDeg, maxCorner));
+  const pts: SphericalPoint[] = [];
+  const pushPt = (lat: number, lon: number): void => {
+    pts.push(projectSpherePoint(r, lat, lon, pitchRad));
+  };
+
+  // Top edge (left -> right)
+  for (let i = 0; i <= edgeSteps; i++) {
+    pushPt(latMax, lerp(lonMin + c, lonMax - c, i / edgeSteps));
+  }
+  // Top-right corner
+  for (let i = 1; i <= cornerSteps; i++) {
+    const a = lerp(Math.PI * 0.5, 0, i / cornerSteps);
+    pushPt(latMax - c + Math.sin(a) * c, lonMax - c + Math.cos(a) * c);
+  }
+  // Right edge (top -> bottom)
+  for (let i = 1; i <= edgeSteps; i++) {
+    pushPt(lerp(latMax - c, latMin + c, i / edgeSteps), lonMax);
+  }
+  // Bottom-right corner
+  for (let i = 1; i <= cornerSteps; i++) {
+    const a = lerp(0, -Math.PI * 0.5, i / cornerSteps);
+    pushPt(latMin + c + Math.sin(a) * c, lonMax - c + Math.cos(a) * c);
+  }
+  // Bottom edge (right -> left)
+  for (let i = 1; i <= edgeSteps; i++) {
+    pushPt(latMin, lerp(lonMax - c, lonMin + c, i / edgeSteps));
+  }
+  // Bottom-left corner
+  for (let i = 1; i <= cornerSteps; i++) {
+    const a = lerp(-Math.PI * 0.5, -Math.PI, i / cornerSteps);
+    pushPt(latMin + c + Math.sin(a) * c, lonMin + c + Math.cos(a) * c);
+  }
+  // Left edge (bottom -> top)
+  for (let i = 1; i <= edgeSteps; i++) {
+    pushPt(lerp(latMin + c, latMax - c, i / edgeSteps), lonMin);
+  }
+  // Top-left corner
+  for (let i = 1; i < cornerSteps; i++) {
+    const a = lerp(Math.PI, Math.PI * 0.5, i / cornerSteps);
+    pushPt(latMax - c + Math.sin(a) * c, lonMin + c + Math.cos(a) * c);
+  }
+
+  if (pts.length === 0) return;
+  ctx.moveTo(pts[0]!.x, pts[0]!.y);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i]!.x, pts[i]!.y);
+  }
+  ctx.closePath();
+}
+
+/**
+ * Draws a curved 2x2 studio softbox window reflection projected onto the
+ * sphere with a soft directional linear gradient (matching 同色开壳分镜.png).
+ */
+function drawSphericalWindowReflection(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  opts: {
+    readonly latMin: number;
+    readonly latMax: number;
+    readonly lonMin: number;
+    readonly lonMax: number;
+    readonly pitchRad: number;
+    readonly alphaStart: number;
+    readonly alphaEnd: number;
+    readonly latGapDeg?: number;
+    readonly lonGapDeg?: number;
+    readonly cornerDeg?: number;
+    readonly splitRowRatio?: number;
+    readonly splitColRatio?: number;
+  },
+): void {
+  const {
+    latMin,
+    latMax,
+    lonMin,
+    lonMax,
+    pitchRad,
+    alphaStart,
+    alphaEnd,
+    latGapDeg = 4.6,
+    lonGapDeg = 5.4,
+    cornerDeg = 2.4,
+    splitRowRatio = 0.5,
+    splitColRatio = 0.5,
+  } = opts;
+  const midLat = lerp(latMin, latMax, splitRowRatio);
+  const midLon = lerp(lonMin, lonMax, splitColRatio);
+  const halfLatGap = latGapDeg * 0.5;
+  const halfLonGap = lonGapDeg * 0.5;
+
+  const pStart = projectSpherePoint(r, latMax, lonMin, pitchRad);
+  const pEnd = projectSpherePoint(r, latMin, lonMax, pitchRad);
+  const grad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+  grad.addColorStop(0, `rgba(255, 255, 255, ${alphaStart})`);
+  grad.addColorStop(0.55, `rgba(255, 255, 255, ${lerp(alphaStart, alphaEnd, 0.42)})`);
+  grad.addColorStop(1, `rgba(255, 255, 255, ${alphaEnd})`);
+
   ctx.beginPath();
-  ctx.roundRect(-pw - gap * 0.5, -ph - gap * 0.5, pw, ph, r * 0.03);
-  ctx.roundRect(gap * 0.5, -ph - gap * 0.5, pw, ph, r * 0.03);
-  ctx.roundRect(-pw - gap * 0.5, gap * 0.5, pw, ph, r * 0.03);
-  ctx.roundRect(gap * 0.5, gap * 0.5, pw, ph, r * 0.03);
+  // Upper-left & upper-right panes
+  traceSphericalPane(ctx, r, midLat + halfLatGap, latMax, lonMin, midLon - halfLonGap, pitchRad, cornerDeg);
+  traceSphericalPane(ctx, r, midLat + halfLatGap, latMax, midLon + halfLonGap, lonMax, pitchRad, cornerDeg);
+  // Lower-left & lower-right panes
+  traceSphericalPane(ctx, r, latMin, midLat - halfLatGap, lonMin, midLon - halfLonGap, pitchRad, cornerDeg);
+  traceSphericalPane(ctx, r, latMin, midLat - halfLatGap, midLon + halfLonGap, lonMax, pitchRad, cornerDeg);
+  ctx.fillStyle = grad;
   ctx.fill();
-  ctx.restore();
+}
+
+/**
+ * Draws a single curved edge crescent highlight mapped onto the sphere.
+ */
+function drawSphericalEdgeGlint(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  opts: {
+    readonly latMin: number;
+    readonly latMax: number;
+    readonly lonMin: number;
+    readonly lonMax: number;
+    readonly pitchRad: number;
+    readonly alphaStart: number;
+    readonly alphaEnd: number;
+    readonly cornerDeg?: number;
+  },
+): void {
+  const { latMin, latMax, lonMin, lonMax, pitchRad, alphaStart, alphaEnd, cornerDeg = 3.2 } = opts;
+  const pStart = projectSpherePoint(r, latMax, lonMax, pitchRad);
+  const pEnd = projectSpherePoint(r, latMin, lonMin, pitchRad);
+  const grad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+  grad.addColorStop(0, `rgba(255, 255, 255, ${alphaStart})`);
+  grad.addColorStop(1, `rgba(255, 255, 255, ${alphaEnd})`);
+  ctx.beginPath();
+  traceSphericalPane(ctx, r, latMin, latMax, lonMin, lonMax, pitchRad, cornerDeg, 10, 4);
+  ctx.fillStyle = grad;
+  ctx.fill();
 }
 
 function createGoldRimGradient(
@@ -153,7 +313,61 @@ export function drawClosedCapsule(
   ctx.stroke();
   ctx.globalAlpha = 1;
 
-  // Rotating champagne-gold metallic equatorial band
+  // Edge ambient darkening
+  const rimShade = ctx.createRadialGradient(-r * 0.28, -r * 0.3, r * 0.45, 0, 0, r * 1.03);
+  rimShade.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  rimShade.addColorStop(0.75, 'rgba(255, 255, 255, 0)');
+  rimShade.addColorStop(1, 'rgba(20, 48, 36, 0.28)');
+  ctx.fillStyle = rimShade;
+  ctx.fillRect(-r, -r, r * 2, r * 2);
+
+  // Curved studio window reflections projected onto the sphere surface.
+  // Drawn BEFORE the rotating champagne-gold seam band so the metallic seam
+  // always cleanly separates and occludes the reflections.
+  const closedPitch = Math.max(0.06, curveFactor * 0.78);
+  const gapScale = r < 40 ? 1.25 : 1;
+  drawSphericalWindowReflection(ctx, r, {
+    latMin: 12,
+    latMax: 72,
+    lonMin: -62,
+    lonMax: -12,
+    pitchRad: closedPitch,
+    alphaStart: 0.8,
+    alphaEnd: 0.26,
+    latGapDeg: 5.2 * gapScale,
+    lonGapDeg: 6.2 * gapScale,
+    cornerDeg: 2.2,
+    splitRowRatio: 0.44,
+    splitColRatio: 0.48,
+  });
+  // Secondary curved edge glint along upper-right ceramic shoulder
+  drawSphericalEdgeGlint(ctx, r, {
+    latMin: 18,
+    latMax: 52,
+    lonMin: 52,
+    lonMax: 72,
+    pitchRad: closedPitch,
+    alphaStart: 0.38,
+    alphaEnd: 0.08,
+    cornerDeg: 2.8,
+  });
+  // Lower-left curved reflection beneath the equator
+  drawSphericalWindowReflection(ctx, r, {
+    latMin: -46,
+    latMax: -8,
+    lonMin: -58,
+    lonMax: -22,
+    pitchRad: closedPitch,
+    alphaStart: 0.5,
+    alphaEnd: 0.12,
+    latGapDeg: 4.8 * gapScale,
+    lonGapDeg: 5.6 * gapScale,
+    cornerDeg: 2,
+    splitRowRatio: 0.48,
+    splitColRatio: 0.48,
+  });
+
+  // Rotating champagne-gold metallic equatorial band (drawn over reflections)
   ctx.save();
   ctx.rotate(angle);
   const seamCurve = r * curveFactor;
@@ -179,25 +393,6 @@ export function drawClosedCapsule(
   ctx.strokeStyle = 'rgba(255, 252, 236, 0.72)';
   ctx.lineWidth = Math.max(1, r * 0.024);
   ctx.stroke();
-  ctx.restore();
-
-  // Edge ambient darkening
-  const rimShade = ctx.createRadialGradient(-r * 0.28, -r * 0.3, r * 0.45, 0, 0, r * 1.03);
-  rimShade.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  rimShade.addColorStop(0.75, 'rgba(255, 255, 255, 0)');
-  rimShade.addColorStop(1, 'rgba(20, 48, 36, 0.28)');
-  ctx.fillStyle = rimShade;
-  ctx.fillRect(-r, -r, r * 2, r * 2);
-
-  // Upper-left 2x2 softbox window glint + lower-left subtle reflection
-  drawWindowGlint(ctx, r, 0.76);
-  ctx.save();
-  ctx.translate(-r * 0.52, r * 0.22);
-  ctx.rotate(-0.2);
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r * 0.08, r * 0.16, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-  ctx.fill();
   ctx.restore();
 
   // Crisp outer rim
@@ -396,7 +591,10 @@ export function drawOpeningCapsuleHero(
   ctx.translate(lidTx, lidTy);
   ctx.rotate(lidRot);
 
-  // Outer curved dome of lid
+  // Outer curved dome of lid + its curved studio reflections.
+  // Drawn BEFORE the interior cavity and gold mouth rim so neither is ever
+  // overlapped by exterior highlights.
+  ctx.save();
   ctx.beginPath();
   ctx.arc(0, 0, r, Math.PI, Math.PI * 2);
   ctx.closePath();
@@ -413,8 +611,37 @@ export function drawOpeningCapsuleHero(
   topShellGrad.addColorStop(1, palette.deep);
   ctx.fillStyle = topShellGrad;
   ctx.fill();
+  ctx.clip();
 
-  // Warm cream inner dome cavity (visible as soon as lid lifts)
+  const lidPitch = Math.max(0.14, lidRimRy / r);
+  drawSphericalWindowReflection(ctx, r, {
+    latMin: 24,
+    latMax: 78,
+    lonMin: -60,
+    lonMax: -8,
+    pitchRad: lidPitch,
+    alphaStart: 0.78,
+    alphaEnd: 0.24,
+    latGapDeg: 4.8,
+    lonGapDeg: 5.6,
+    cornerDeg: 2.2,
+    splitRowRatio: 0.44,
+    splitColRatio: 0.48,
+  });
+  drawSphericalEdgeGlint(ctx, r, {
+    latMin: 20,
+    latMax: 52,
+    lonMin: 52,
+    lonMax: 72,
+    pitchRad: lidPitch,
+    alphaStart: 0.36,
+    alphaEnd: 0.08,
+    cornerDeg: 2.8,
+  });
+  ctx.restore();
+
+  // Warm cream inner dome cavity (visible as soon as lid lifts; naturally
+  // occludes the lower edge of outer reflections behind the gold mouth rim).
   if (open > 0.04) {
     ctx.save();
     ctx.beginPath();
@@ -436,15 +663,6 @@ export function drawOpeningCapsuleHero(
     ctx.stroke();
     ctx.restore();
   }
-
-  // Softbox window glint on top dome
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(0, 0, r, Math.PI, Math.PI * 2);
-  ctx.closePath();
-  ctx.clip();
-  drawWindowGlint(ctx, r, 0.72, -0.34, -0.44, -0.48);
-  ctx.restore();
   ctx.restore();
 
   // Layer 2: Warm seam peek glow between bowl and lid
@@ -514,6 +732,7 @@ export function drawOpeningCapsuleHero(
   }
 
   // Layer 5: Bottom bowl front ceramic wall + gold front lip (occludes gift box bottom!)
+  ctx.save();
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI);
   if (open > 0.04) {
@@ -535,11 +754,8 @@ export function drawOpeningCapsuleHero(
   ctx.fillStyle = botGrad;
   ctx.fill();
 
-  // Warm lower bounce highlight on front wall
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(0, 0, r, 0, Math.PI);
-  ctx.closePath();
+  // Clip exterior bounce light and curved window reflection strictly to the
+  // front outer ceramic crescent (never inside the open mouth or gift box).
   ctx.clip();
   ctx.beginPath();
   ctx.arc(0, 0, r * 0.9, Math.PI * 0.14, Math.PI * 0.46);
@@ -549,8 +765,22 @@ export function drawOpeningCapsuleHero(
   ctx.lineCap = 'round';
   ctx.stroke();
   ctx.globalAlpha = 1;
-  // Crisp curved 2x2 window reflection on lower-left front wall
-  drawWindowGlint(ctx, r, 0.72, -0.44, 0.42, -0.32);
+
+  const bowlPitch = Math.max(0.14, bowlRimRy / r);
+  drawSphericalWindowReflection(ctx, r, {
+    latMin: -36,
+    latMax: -2,
+    lonMin: -54,
+    lonMax: -22,
+    pitchRad: bowlPitch,
+    alphaStart: 0.62,
+    alphaEnd: 0.14,
+    latGapDeg: 4.2,
+    lonGapDeg: 4.8,
+    cornerDeg: 1.9,
+    splitRowRatio: 0.48,
+    splitColRatio: 0.48,
+  });
   ctx.restore();
 
   // Front gold lip bevel (always on top of the gift box bottom)
